@@ -1,0 +1,103 @@
+name: ai-chat-local
+
+services:
+  tokenizer:
+    image: ai-chat/tokenizer:local
+    build:
+      context: ../tokenizer
+      dockerfile: Dockerfile
+      network: host
+    network_mode: host
+    environment:
+      PORT: "3002"
+    init: true
+    restart: unless-stopped
+
+  sensitive-filter:
+    image: ai-chat/keywords-filter:local
+    build:
+      context: ../keywords-filter
+      dockerfile: Dockerfile
+      network: host
+    network_mode: host
+    command:
+      - --config=config.yaml
+      - --dict=dict.txt
+    volumes:
+      - ../keywords-filter/dev.config.yaml:/app/config.yaml:ro
+      - ../keywords-filter/dict.txt:/app/dict.txt:ro
+    init: true
+    restart: unless-stopped
+
+  keywords-filter:
+    image: ai-chat/keywords-filter:local
+    build:
+      context: ../keywords-filter
+      dockerfile: Dockerfile
+      network: host
+    network_mode: host
+    command:
+      - --config=config.yaml
+      - --dict=dict.txt
+    volumes:
+      - ../keywords-filter/dev.kw.config.yaml:/app/config.yaml:ro
+      - ../keywords-filter/keyword-dict.txt:/app/dict.txt:ro
+    init: true
+    restart: unless-stopped
+
+  mock-openai-api:
+    image: ai-chat/mock-openai-api:local
+    build:
+      context: ../mock-openai-api
+      dockerfile: Dockerfile
+      network: host
+    network_mode: host
+    volumes:
+      - ../mock-openai-api/dev.config.yaml:/app/config.yaml:ro
+    init: true
+    restart: unless-stopped
+
+  openai-api-proxy:
+    image: ai-chat/openai-api-proxy:local
+    build:
+      context: ../openai-api-proxy
+      dockerfile: Dockerfile
+      network: host
+    network_mode: host
+    volumes:
+      - ../openai-api-proxy/dev.config.yaml:/app/config.yaml:ro
+    depends_on:
+      - mock-openai-api
+    init: true
+    restart: unless-stopped
+
+  chat-service:
+    image: ai-chat/chat-service:local
+    build:
+      context: ../ai-chat-service
+      dockerfile: Dockerfile
+      network: host
+    network_mode: host
+    volumes:
+      - ../ai-chat-service/dev.local.yaml:/app/config.yaml:ro
+    depends_on:
+      - tokenizer
+      - sensitive-filter
+      - keywords-filter
+      - openai-api-proxy
+    init: true
+    restart: unless-stopped
+
+  backend:
+    image: ai-chat/backend:local
+    build:
+      context: ../ai-chat-backend
+      dockerfile: Dockerfile
+      network: host
+    network_mode: host
+    volumes:
+      - ../ai-chat-backend/dev.config.yaml:/app/config.yaml:ro
+    depends_on:
+      - chat-service
+    init: true
+    restart: unless-stopped

@@ -8,11 +8,11 @@ log:
   logPath: "runtime/logs/app.log"
 chat:
   # openai key
-  api_key: "i0jey84SdkFdw5u43780yjr3h7se8nth0yi295nr94ksDngKprEh"
+  api_key: "sk-83b9f150e9ec45b9886dcbe6e097eab6"
   # openai 接口地址
-  base_url: "http://localhost:8084/v1"
+  base_url: "https://api.deepseek.com"
   # 使用的训练模型
-  model: "gpt-3.5-turbo"
+  model: "deepseek-flash"
   # 单次请求的上下文总长度,包括：请求消息+响应消息
   max_tokens: 4096
   # 表示语言模型输出的随机性和创造性
@@ -37,9 +37,9 @@ chat:
   # 上下文消息条数
   context_len: 4
 redis:
-  host: "192.168.239.161"
+  host: "127.0.0.1"
   port: 6379
-  pwd: "123456"
+  pwd: ""
 mysql:
   dsn: "root:123456@tcp(192.168.239.161:3306)/ai_chat?collation=utf8mb4_unicode_ci&charset=utf8mb4"
   maxLifeTime: 3600
@@ -53,7 +53,7 @@ dependOn:
     address: "localhost:50054"
     accessToken: "ang1chubdev1ozhome256487d22sapguuv1ozhom"
   tokenizer:
-    address: "http://192.168.239.161:3002"
+    address: "http://127.0.0.1:3002"
 vectorDB:
   # 访问地址
   url: "http://lb-4u4r1fk4-1ys6gv3rpmdan420.clb.ap-guangzhou.tencentclb.com:60000"

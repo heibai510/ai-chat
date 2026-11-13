@@ -1,6 +1,6 @@
 # 编译阶段
 FROM quay.io/0voice/golang:1.20 as stage0
-RUN go env -w GOPROXY=https://proxy.golang.com.cn,https://goproxy.cn,direct
+RUN go env -w GOPROXY=https://goproxy.cn,direct
 ADD ./ /src/keywords-filter
 WORKDIR /src/keywords-filter
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o keywords-filter ./filter-server

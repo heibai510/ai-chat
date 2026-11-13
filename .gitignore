@@ -1,1 +1,32 @@
-.idea
+# 本地私密配置
+**/dev.local.yaml
+.env
+.env.*
+!.env.example
+
+# Python虚拟环境和缓存
+**/.venv/
+**/venv/
+**/__pycache__/
+**/*.py[cod]
+
+# 运行日志
+**/runtime/logs/
+**/*.log
+
+# 编辑器配置
+.vscode/
+.idea/
+*.swp
+
+# 操作系统文件
+.DS_Store
+Thumbs.db
+
+# 临时文件
+*.tmp
+*.bak
+
+# Docker镜像导出文件
+*.docker.tar
+docker-images/
