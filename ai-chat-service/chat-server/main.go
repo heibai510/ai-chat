@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat_context "ai-chat-service/chat-server/chat-context"
 	"ai-chat-service/chat-server/data"
 	metrics_app "ai-chat-service/chat-server/metrics-app"
 	metrics_bus "ai-chat-service/chat-server/metrics-bus"
@@ -9,7 +10,6 @@ import (
 	"ai-chat-service/interceptor"
 	"ai-chat-service/pkg/config"
 	"ai-chat-service/pkg/db/mysql"
-	"ai-chat-service/pkg/db/redis"
 	"ai-chat-service/pkg/db/vector"
 	"ai-chat-service/pkg/log"
 	"ai-chat-service/proto"
@@ -54,8 +54,10 @@ func main() {
 
 	// 初始化Mysql
 	mysql.InitMysql(cnf)
-	// 初始化redis
-	redis.InitRedisPool(cnf)
+	// 根据配置初始化 Redis 或 KVStore 上下文缓存。
+	if err := chat_context.InitContextCache(cnf); err != nil {
+		log.Fatal(err)
+	}
 	// 初始化向量数据库
 	vector.InitDB(cnf)
 

@@ -40,6 +40,21 @@ type Config struct {
 		Port int
 		Pwd  string `mapstructure:"pwd"`
 	}
+	// Cache用于选择聊天上下文实际使用的缓存后端。
+	Cache struct {
+		// Type可配置为redis或kvstore；为空时按redis处理。
+		Type string `mapstructure:"type"`
+	}
+	// KVStore保存连接地址、连接池大小和各阶段超时时间。
+	KVStore struct {
+		Host              string // KVStore监听地址。
+		Port              int    // KVStore监听端口。
+		PoolSize          int    `mapstructure:"pool_size"`            // 进程内最多保留的TCP连接数。
+		DialTimeoutMs     int    `mapstructure:"dial_timeout_ms"`      // 新建TCP连接的超时时间，单位为毫秒。
+		ReadTimeoutMs     int    `mapstructure:"read_timeout_ms"`      // 等待KVStore响应的超时时间，单位为毫秒。
+		WriteTimeoutMs    int    `mapstructure:"write_timeout_ms"`     // 发送请求的超时时间，单位为毫秒。
+		PoolWaitTimeoutMs int    `mapstructure:"pool_wait_timeout_ms"` // 连接池繁忙时等待空闲连接的最长时间，单位为毫秒。
+	}
 	DependOn struct {
 		Sensitive struct {
 			Address     string

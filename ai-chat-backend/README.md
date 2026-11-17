@@ -9,6 +9,14 @@
 [Docker Hub](https://hub.docker.com/repository/docker/arvintian/chatgpt-web/general)
 
 ```
+运行项目
+sudo docker compose -f ai-chat-stack/compose.local.yaml up -d
+关闭项目
+sudo docker compose -f ai-chat-stack/compose.local.yaml down
+
+key:
+ai_chat_service_（id）
+
 docker run --restart unless-stopped -d --log-opt max-size=50m -p 7080:7080 \
 -e OPENAI_KEY=openai-key \
 -e BASIC_AUTH_USER=user1,user2 \

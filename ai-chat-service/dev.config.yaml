@@ -40,6 +40,17 @@ redis:
   host: "127.0.0.1"
   port: 6379
   pwd: ""
+cache:
+  # redis 或 kvstore；空值保持兼容，按 redis 处理
+  type: "redis"
+kvstore:
+  host: "127.0.0.1"
+  port: 2000
+  pool_size: 8
+  dial_timeout_ms: 500
+  read_timeout_ms: 1000
+  write_timeout_ms: 1000
+  pool_wait_timeout_ms: 500
 mysql:
   dsn: "root:123456@tcp(192.168.239.161:3306)/ai_chat?collation=utf8mb4_unicode_ci&charset=utf8mb4"
   maxLifeTime: 3600

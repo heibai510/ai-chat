@@ -40,10 +40,10 @@ func NewChatService(data data.IChatRecordsData, vectorData vector_data.IChatReco
 }
 
 func (s *chatService) ChatCompletion(ctx context.Context, in *proto.ChatCompletionRequest) (*proto.ChatCompletionResponse, error) {
-	redisContextCache := chat_context.NewRedisCache()
-	defer redisContextCache.Close()
+	contextCache := chat_context.NewContextCache()
+	defer contextCache.Close()
 
-	app := s.newApp(in, redisContextCache)
+	app := s.newApp(in, contextCache)
 	//敏感词过滤
 	ok, msg, err := app.sensitive(in)
 	if err != nil {
@@ -154,10 +154,10 @@ func (s *chatService) ChatCompletion(ctx context.Context, in *proto.ChatCompleti
 	return res, err
 }
 func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stream proto.Chat_ChatCompletionStreamServer) error {
-	redisContextCache := chat_context.NewRedisCache()
-	defer redisContextCache.Close()
+	contextCache := chat_context.NewContextCache()
+	defer contextCache.Close()
 
-	app := s.newApp(in, redisContextCache)
+	app := s.newApp(in, contextCache)
 	//敏感词过滤
 	ok, msg, err := app.sensitive(in)
 	if err != nil {
@@ -244,7 +244,7 @@ func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stre
 		s.log.Error(err)
 		return err
 	}
-	
+
 	chatStream, err := client.CreateChatCompletionStream(stream.Context(), req)
 	if err != nil {
 		s.busMetrics.ErrQuestionsTotalCounter.Inc()

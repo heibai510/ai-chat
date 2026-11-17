@@ -18,12 +18,9 @@ func NewRedisCache() ContextCache {
 		redisClient: pool.Get(),
 	}
 }
-func getRedisKey(key string) string {
-	return predis.GetKey(key)
-}
 
 func (c *redisCache) Get(key string) (*ChatMessage, error) {
-	key = getRedisKey(key)
+	key = getCacheKey(key)
 	str, err := c.redisClient.Get(context.Background(), key).Result()
 	if err == redis.Nil {
 		return nil, nil
@@ -36,7 +33,7 @@ func (c *redisCache) Get(key string) (*ChatMessage, error) {
 	return value, err
 }
 func (c *redisCache) Set(key string, value *ChatMessage, ttl int) error {
-	key = getRedisKey(key)
+	key = getCacheKey(key)
 	bytes, err := json.Marshal(value)
 	if err != nil {
 		return err
