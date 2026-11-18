@@ -132,6 +132,7 @@ async function onConversation() {
                 inversion: false,
                 error: false,
                 loading: false,
+				source: data.source,
                 conversationOptions: { conversationId: data.conversationId, parentMessageId: data.id },
                 requestOptions: { prompt: message, options: { ...options } },
               },
@@ -262,6 +263,7 @@ async function onRegenerate(index: number) {
                 inversion: false,
                 error: false,
                 loading: false,
+				source: data.source,
                 conversationOptions: { conversationId: data.conversationId, parentMessageId: data.id },
                 requestOptions: { prompt: message, ...options },
               },
@@ -499,6 +501,7 @@ onUnmounted(() => {
                 :inversion="item.inversion"
                 :error="item.error"
                 :loading="item.loading"
+				:source="item.source"
                 @regenerate="onRegenerate(index)"
                 @delete="handleDelete(index)"
               />

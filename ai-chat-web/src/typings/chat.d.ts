@@ -6,6 +6,7 @@ declare namespace Chat {
 		inversion?: boolean
 		error?: boolean
 		loading?: boolean
+		source?: 'cache' | 'llm' | 'system'
 		conversationOptions?: ConversationRequest | null
 		requestOptions: { prompt: string; options?: ConversationRequest | null }
 	}
@@ -41,6 +42,7 @@ declare namespace Chat {
 		id: string
 		parentMessageId: string
 		role: string
+		source: 'cache' | 'llm' | 'system'
 		text: string
 	}
 }

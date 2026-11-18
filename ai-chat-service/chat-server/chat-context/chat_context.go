@@ -14,7 +14,9 @@ type ChatMessage struct {
 }
 
 type ContextCache interface {
-	Get(key string) (*ChatMessage, error)
-	Set(key string, value *ChatMessage, ttl int) error
+	// GetAnswer以用户问题原文为key读取大模型回答纯文本。
+	GetAnswer(question string) (answer string, found bool, err error)
+	// SetAnswer以用户问题原文为key覆盖保存最新回答。
+	SetAnswer(question, answer string) error
 	Close()
 }

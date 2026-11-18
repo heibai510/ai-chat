@@ -53,6 +53,8 @@ type ChatMessage struct {
 	Detail          *ai_chat_service_proto.ChatCompletionStreamResponse `json:"detail"`
 	TokenCount      int                                                 `json:"tokenCount"`
 	ParentMessageId string                                              `json:"parentMessageId"`
+	// Source标记回答来自KVStore缓存、大模型或系统拦截回复。
+	Source string `json:"source"`
 }
 
 func NewChatService(config *config.Config, log log.ILogger) (*ChatService, error) {
@@ -142,6 +144,14 @@ func (chat *ChatService) ChatProcess(ctx *gin.Context) {
 
 		if rsp.Id != "" {
 			result.ID = rsp.Id
+		}
+		switch rsp.Object {
+		case "chat.completion.cache":
+			result.Source = "cache"
+		case "chat.completion.system":
+			result.Source = "system"
+		default:
+			result.Source = "llm"
 		}
 
 		if len(rsp.Choices) > 0 {

@@ -3,7 +3,6 @@ package chat_context
 import (
 	kvstoredb "ai-chat-service/pkg/db/kvstore"
 	"context"
-	"encoding/json"
 	"errors"
 )
 
@@ -17,38 +16,21 @@ func NewKVStoreCache(pool *kvstoredb.Pool) ContextCache {
 	return &kvstoreCache{pool: pool}
 }
 
-// Get读取一条聊天消息，并把JSON还原成ChatMessage。
-func (c *kvstoreCache) Get(key string) (*ChatMessage, error) {
-	// 加上统一业务前缀后，通过共享连接池向KVStore发送GET命令。
-	str, err := c.pool.Get(context.Background(), getCacheKey(key))
-	// 键不存在属于正常的缓存未命中，不应当中断聊天请求。
+// GetAnswer直接用问题原文作为KVStore key读取回答纯文本。
+func (c *kvstoreCache) GetAnswer(question string) (string, bool, error) {
+	str, err := c.pool.Get(context.Background(), question)
 	if errors.Is(err, kvstoredb.ErrNil) {
-		return nil, nil
+		return "", false, nil
 	}
 	if err != nil {
-		return nil, err
+		return "", false, err
 	}
-
-	// KVStore只保存JSON字节，上层仍然使用原有ChatMessage结构。
-	value := &ChatMessage{}
-	if err := json.Unmarshal([]byte(str), value); err != nil {
-		return nil, err
-	}
-	return value, nil
+	return str, true, nil
 }
 
-// Set把一条用户消息或AI回答序列化为JSON后写入KVStore。
-func (c *kvstoreCache) Set(key string, value *ChatMessage, ttl int) error {
-	// KVStore当前没有过期命令。这里保留ttl参数只是为了兼容统一接口，
-	// 实际写入时不设置过期时间，也不伪装成已经实现了持久的过期语义。
-	_ = ttl
-
-	// JSON会同时保存消息ID、上一条消息ID、角色、正文和令牌数量。
-	data, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	return c.pool.Set(context.Background(), getCacheKey(key), string(data))
+// SetAnswer直接保存“问题原文 -> 回答纯文本”，同一问题会覆盖旧回答。
+func (c *kvstoreCache) SetAnswer(question, answer string) error {
+	return c.pool.Set(context.Background(), question, answer)
 }
 
 // Close用于满足ContextCache接口。

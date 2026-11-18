@@ -22,9 +22,6 @@ type ChatRecord struct {
 	// Question是需要生成向量、参与相似度检索的用户问题。
 	Question string
 
-	// AnswerID用于从KVStore读取对应的AI回答。
-	AnswerID string
-
 	// Score是Qdrant返回的余弦相似度。
 	Score float32
 }
@@ -78,7 +75,6 @@ type qdrantQueryResponse struct {
 			Score   float32         `json:"score"`
 			Payload struct {
 				Question string `json:"question"`
-				AnswerID string `json:"answer_id"`
 			} `json:"payload"`
 		} `json:"points"`
 	} `json:"result"`
@@ -109,8 +105,7 @@ func (data *chatRecordsData) UpsertData(
 	for _, record := range list {
 		if record == nil ||
 			strings.TrimSpace(record.ID) == "" ||
-			strings.TrimSpace(record.Question) == "" ||
-			strings.TrimSpace(record.AnswerID) == "" {
+			strings.TrimSpace(record.Question) == "" {
 			continue
 		}
 
@@ -142,7 +137,6 @@ func (data *chatRecordsData) UpsertData(
 			Vector: vectors[index],
 			Payload: map[string]string{
 				"question":        record.Question,
-				"answer_id":       record.AnswerID,
 				"embedding_model": data.config.Embedding.Model,
 			},
 		})
@@ -229,13 +223,12 @@ func (data *chatRecordsData) QueryData(
 
 	records := make([]*ChatRecord, 0, len(response.Result.Points))
 	for _, point := range response.Result.Points {
-		if point.Payload.AnswerID == "" {
+		if point.Payload.Question == "" {
 			continue
 		}
 
 		records = append(records, &ChatRecord{
 			Question: point.Payload.Question,
-			AnswerID: point.Payload.AnswerID,
 			Score:    point.Score,
 		})
 	}

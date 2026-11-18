@@ -1,5 +1,6 @@
 FROM quay.io/0voice/node:lts-alpine AS frontend
-RUN npm install pnpm -g
+# pnpm-lock.yaml使用lockfileVersion 6，固定pnpm 8避免新版拒绝旧锁文件和依赖构建脚本。
+RUN npm install pnpm@8.15.9 -g
 COPY . /app
 WORKDIR /app
 RUN pnpm bootstrap

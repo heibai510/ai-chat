@@ -15,6 +15,7 @@ interface Props {
   inversion?: boolean
   error?: boolean
   loading?: boolean
+  source?: 'cache' | 'llm' | 'system'
 }
 
 interface Emit {
@@ -35,6 +36,24 @@ const textRef = ref<HTMLElement>()
 const asRawText = ref(props.inversion)
 
 const messageRef = ref<HTMLElement>()
+
+const sourceLabel = computed(() => {
+  if (props.source === 'cache')
+    return '缓存命中'
+  if (props.source === 'llm')
+    return '大模型回答'
+  if (props.source === 'system')
+    return '系统回复'
+  return ''
+})
+
+const sourceClass = computed(() => {
+  if (props.source === 'cache')
+    return 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-200'
+  if (props.source === 'llm')
+    return 'bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-200'
+  return 'bg-neutral-200 text-neutral-700 dark:bg-neutral-700 dark:text-neutral-200'
+})
 
 const options = computed(() => {
   const common = [
@@ -96,6 +115,11 @@ function handleRegenerate() {
       <p class="text-xs text-[#b4bbc4]" :class="[inversion ? 'text-right' : 'text-left']">
         {{ dateTime }}
       </p>
+	  <div v-if="!inversion && sourceLabel" class="mt-2">
+		<span class="inline-block px-2 py-0.5 text-xs rounded" :class="sourceClass">
+		  {{ sourceLabel }}
+		</span>
+	  </div>
       <div
         class="flex items-end gap-1 mt-2"
         :class="[inversion ? 'flex-row-reverse' : 'flex-row']"

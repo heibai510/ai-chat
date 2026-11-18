@@ -12,12 +12,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"time"
+
 	"github.com/golang/protobuf/jsonpb"
 	"github.com/google/uuid"
 	"github.com/sashabaranov/go-openai"
-	"io"
-	"strings"
-	"time"
+)
+
+const (
+	cacheHitScoreThreshold float32 = 0.7
+	responseObjectCache            = "chat.completion.cache"
+	responseObjectSystem           = "chat.completion.system"
 )
 
 type chatService struct {
@@ -30,41 +36,27 @@ type chatService struct {
 }
 
 func NewChatService(data data.IChatRecordsData, vectorData vector_data.IChatRecordsData, config *config.Config, log log.ILogger, busMetrics *metrics_bus.BusMetrics) proto.ChatServer {
-	return &chatService{
-		config:     config,
-		log:        log,
-		data:       data,
-		vectorData: vectorData,
-		busMetrics: busMetrics,
-	}
+	return &chatService{config: config, log: log, data: data, vectorData: vectorData, busMetrics: busMetrics}
 }
 
 func (s *chatService) ChatCompletion(ctx context.Context, in *proto.ChatCompletionRequest) (*proto.ChatCompletionResponse, error) {
-	contextCache := chat_context.NewContextCache()
-	defer contextCache.Close()
-
-	app := s.newApp(in, contextCache)
-	//敏感词过滤
+	answerCache := chat_context.NewContextCache()
+	defer answerCache.Close()
+	app := s.newApp(in)
 	ok, msg, err := app.sensitive(in)
 	if err != nil {
 		s.log.Error(err)
 		return nil, err
 	}
 	if !ok {
-		res := app.buildChatCompletionResponse(msg)
-		return res, nil
+		return app.buildChatCompletionResponse(msg, responseObjectSystem), nil
+	}
+	if answer, hit := s.loadCachedAnswer(ctx, answerCache, in.Message); hit {
+		return app.buildChatCompletionResponse(answer, responseObjectCache), nil
 	}
 
-	// 语义检索失败时只记录日志，不影响正常AI回答。
-	semanticReference := s.loadSemanticReference(
-		ctx,
-		contextCache,
-		in.Message,
-	)
-
 	client := app.getOpenaiClient()
-	req, tokens, currTokens, currMessage, err :=
-		app.buildChatCompletionRequest(in, false, semanticReference)
+	req, tokens, currTokens, _, err := app.buildChatCompletionRequest(in, false)
 	if err != nil {
 		s.log.Error(err)
 		return nil, err
@@ -74,117 +66,73 @@ func (s *chatService) ChatCompletion(ctx context.Context, in *proto.ChatCompleti
 		s.log.Error(err)
 		return nil, err
 	}
+	if len(resp.Choices) == 0 {
+		return nil, fmt.Errorf("大模型没有返回回答")
+	}
 	res := &proto.ChatCompletionResponse{}
 	bytes, err := json.Marshal(resp)
 	if err != nil {
-		s.log.Error(err)
 		return nil, err
 	}
-	err = jsonpb.UnmarshalString(string(bytes), res)
-	if err != nil {
-		s.log.Error(err)
+	if err = jsonpb.UnmarshalString(string(bytes), res); err != nil {
 		return nil, err
 	}
-	reqContext := &chat_context.ChatMessage{
-		ID:      in.Id,
-		PID:     in.Pid,
-		Message: currMessage,
-		Tokens:  currTokens,
-	}
-	resContext := &chat_context.ChatMessage{
-		ID:      resp.ID,
-		PID:     reqContext.ID,
-		Message: resp.Choices[0].Message,
-		Tokens:  resp.Usage.CompletionTokens,
-	}
-	go s.saveContextAndSemantic(reqContext, resContext, in.Message)
 
+	answer := resp.Choices[0].Message.Content
+	go s.saveQuestionAnswerAndSemantic(in.Id, in.Message, answer)
 	go func() {
 		keywords := app.keywords(in)
 		records := &data.ChatRecord{
 			UserMsg:         in.Message,
 			UserMsgTokens:   currTokens,
 			UserMsgKeywords: keywords,
-			AIMsg:           resp.Choices[0].Message.Content,
+			AIMsg:           answer,
 			AIMsgTokens:     resp.Usage.CompletionTokens,
 			ReqTokens:       tokens,
 			CreateAt:        time.Now().Unix(),
 		}
-		err := s.data.Add(records)
-		if err != nil {
+		if err := s.data.Add(records); err != nil {
 			s.log.Error(err)
 		}
 	}()
-	return res, err
+	return res, nil
 }
-func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stream proto.Chat_ChatCompletionStreamServer) error {
-	contextCache := chat_context.NewContextCache()
-	defer contextCache.Close()
 
-	app := s.newApp(in, contextCache)
-	//敏感词过滤
+func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stream proto.Chat_ChatCompletionStreamServer) error {
+	answerCache := chat_context.NewContextCache()
+	defer answerCache.Close()
+	app := s.newApp(in)
 	ok, msg, err := app.sensitive(in)
 	if err != nil {
 		s.busMetrics.ErrQuestionsTotalCounter.Inc()
-		s.log.Error(err)
 		return err
 	}
 	if !ok {
 		s.busMetrics.SensitiveQuestionsTotalCounter.Inc()
-		resId := uuid.New().String()
-		startRes := app.buildChatCompletionStreamResponse(resId, "", "")
-		endRes := app.buildChatCompletionStreamResponse(resId, "", "stop")
-		err = stream.Send(startRes)
-		if err != nil {
-			s.log.Error(err)
-			return err
-		}
-		resList := app.buildChatCompletionStreamResponseList(resId, msg)
-		for _, res := range resList {
-			err = stream.Send(res)
-			if err != nil {
-				s.log.Error(err)
-				return err
-			}
-		}
-		err = stream.Send(endRes)
-		if err != nil {
-			s.log.Error(err)
-			return err
-		}
-		return nil
+		return app.sendTextStream(stream, uuid.New().String(), msg, responseObjectSystem)
 	}
-
-	// 语义检索只提供参考资料，命中后仍然调用真实AI。
-	semanticReference := s.loadSemanticReference(
-		stream.Context(),
-		contextCache,
-		in.Message,
-	)
+	if answer, hit := s.loadCachedAnswer(stream.Context(), answerCache, in.Message); hit {
+		return app.sendTextStream(stream, uuid.New().String(), answer, responseObjectCache)
+	}
 
 	client := app.getOpenaiClient()
-
-	req, tokens, currTokens, currMessage, err :=
-		app.buildChatCompletionRequest(in, true, semanticReference)
+	req, tokens, currTokens, _, err := app.buildChatCompletionRequest(in, true)
 	if err != nil {
 		s.busMetrics.ErrQuestionsTotalCounter.Inc()
-		s.log.Error(err)
 		return err
 	}
-
 	chatStream, err := client.CreateChatCompletionStream(stream.Context(), req)
 	if err != nil {
 		s.busMetrics.ErrQuestionsTotalCounter.Inc()
-		s.log.Error(err)
 		return err
 	}
 	defer chatStream.Close()
+
 	completionContent := ""
 	resultID := ""
 	for {
 		resp, err := chatStream.Recv()
 		if err != nil && err != io.EOF {
-			s.log.Error(err)
 			return err
 		}
 		if err == io.EOF {
@@ -193,28 +141,24 @@ func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stre
 		if resultID == "" {
 			resultID = resp.ID
 		}
+		if len(resp.Choices) == 0 {
+			continue
+		}
 		completionContent += resp.Choices[0].Delta.Content
 		res := &proto.ChatCompletionStreamResponse{}
 		bytes, err := json.Marshal(resp)
 		if err != nil {
-			s.log.Error(err)
 			return err
 		}
-		err = jsonpb.UnmarshalString(string(bytes), res)
-		if err != nil {
-			s.log.Error(err)
+		if err = jsonpb.UnmarshalString(string(bytes), res); err != nil {
 			return err
 		}
-		err = stream.Send(res)
-		if err != nil {
-			s.log.Error(err)
+		if err = stream.Send(res); err != nil {
 			return err
 		}
 	}
-	resultMessage := openai.ChatCompletionMessage{
-		Role:    openai.ChatMessageRoleAssistant,
-		Content: completionContent,
-	}
+
+	resultMessage := openai.ChatCompletionMessage{Role: openai.ChatMessageRoleAssistant, Content: completionContent}
 	model := s.config.Chat.Model
 	if in.ChatParam != nil && in.ChatParam.Model != "" {
 		model = in.ChatParam.Model
@@ -222,28 +166,13 @@ func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stre
 	resultTokens, err := tokenizer.GetTokens(&resultMessage, model)
 	if err != nil {
 		s.busMetrics.ErrQuestionsTotalCounter.Inc()
-		s.log.Error(err)
 		return err
 	}
-
 	if resultID == "" {
-		// 少数兼容接口可能不返回流式响应ID，生成本地ID避免空KV键。
 		resultID = uuid.New().String()
 	}
-	reqContext := &chat_context.ChatMessage{
-		ID:      in.Id,
-		PID:     in.Pid,
-		Message: currMessage,
-		Tokens:  currTokens,
-	}
-	resContext := &chat_context.ChatMessage{
-		ID:      resultID,
-		PID:     reqContext.ID,
-		Message: resultMessage,
-		Tokens:  resultTokens,
-	}
-	go s.saveContextAndSemantic(reqContext, resContext, in.Message)
 
+	go s.saveQuestionAnswerAndSemantic(in.Id, in.Message, completionContent)
 	go func() {
 		keywords := app.keywords(in)
 		if len(keywords) > 0 {
@@ -259,117 +188,66 @@ func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stre
 			ReqTokens:       tokens,
 			CreateAt:        time.Now().Unix(),
 		}
-		err := s.data.Add(records)
-		if err != nil {
+		if err := s.data.Add(records); err != nil {
 			s.log.Error(err)
 		}
 	}()
 	return nil
 }
 
-// loadSemanticReference执行全局语义检索。
-// Qdrant只保存向量与answer_id，回答正文仍然以KVStore中的记录为准。
-func (s *chatService) loadSemanticReference(
-	ctx context.Context,
-	cache chat_context.ContextCache,
-	question string,
-) string {
+// loadCachedAnswer先通过Qdrant定位相似问题，只有最高分严格大于0.7时才查KVStore。
+func (s *chatService) loadCachedAnswer(ctx context.Context, cache chat_context.ContextCache, question string) (string, bool) {
 	if !s.config.SemanticSearch.Enabled {
-		return ""
+		return "", false
 	}
-
 	matches, err := s.vectorData.QueryData(ctx, question)
 	if err != nil {
-		// 语义检索属于增强功能，失败不能阻止本次AI请求。
-		s.log.Error(fmt.Errorf("语义检索失败: %w", err))
-		return ""
+		s.log.Error(fmt.Errorf("语义缓存查询失败: %w", err))
+		return "", false
 	}
-
-	var builder strings.Builder
-	validCount := 0
-	for _, match := range matches {
-		if match == nil || match.AnswerID == "" {
-			continue
-		}
-
-		answerMessage, err := cache.Get(match.AnswerID)
-		if err != nil {
-			s.log.Error(fmt.Errorf(
-				"读取历史回答失败 answer_id=%s: %w",
-				match.AnswerID,
-				err,
-			))
-			continue
-		}
-		if answerMessage == nil || answerMessage.Message.Content == "" {
-			// Qdrant与KVStore可能短暂不一致，丢弃无正文的候选。
-			continue
-		}
-
-		validCount++
-		fmt.Fprintf(
-			&builder,
-			"[历史问答%d，相似度 %.4f]\n问题：%s\n回答：%s\n\n",
-			validCount,
-			match.Score,
-			match.Question,
-			answerMessage.Message.Content,
-		)
+	if len(matches) == 0 || matches[0] == nil || matches[0].Score <= cacheHitScoreThreshold {
+		return "", false
 	}
-
-	reference := builder.String()
-	maxChars := s.config.SemanticSearch.MaxReferenceChars
-	if maxChars > 0 {
-		runes := []rune(reference)
-		if len(runes) > maxChars {
-			reference = string(runes[:maxChars])
-		}
+	answer, found, err := cache.GetAnswer(matches[0].Question)
+	if err != nil {
+		s.log.Error(fmt.Errorf("读取KVStore问答缓存失败: %w", err))
+		return "", false
 	}
-	return reference
+	if !found {
+		return "", false
+	}
+	return answer, true
 }
 
-// saveContextAndSemantic先把问题和回答写入KVStore，再创建Qdrant索引。
-// 这样Qdrant不会指向一个尚未存在的answer_id。
-func (s *chatService) saveContextAndSemantic(
-	requestMessage *chat_context.ChatMessage,
-	answerMessage *chat_context.ChatMessage,
-	question string,
-) {
+// saveQuestionAnswerAndSemantic先保存“问题原文 -> 回答纯文本”，再建立问题向量索引。
+func (s *chatService) saveQuestionAnswerAndSemantic(pointID, question, answer string) {
 	cache := chat_context.NewContextCache()
 	defer cache.Close()
-
-	if err := cache.Set(
-		requestMessage.ID,
-		requestMessage,
-		s.config.Chat.ContextTTL,
-	); err != nil {
-		s.log.Error(fmt.Errorf("保存用户问题失败: %w", err))
+	if err := cache.SetAnswer(question, answer); err != nil {
+		s.log.Error(fmt.Errorf("保存问题回答失败: %w", err))
 		return
 	}
-
-	if err := cache.Set(
-		answerMessage.ID,
-		answerMessage,
-		s.config.Chat.ContextTTL,
-	); err != nil {
-		s.log.Error(fmt.Errorf("保存AI回答失败: %w", err))
-		return
-	}
-
 	if !s.config.SemanticSearch.Enabled {
 		return
 	}
-
-	record := &vector_data.ChatRecord{
-		ID:       requestMessage.ID,
-		Question: question,
-		AnswerID: answerMessage.ID,
+	if pointID == "" {
+		pointID = uuid.New().String()
 	}
-	if err := s.vectorData.UpsertData(
-		context.Background(),
-		[]*vector_data.ChatRecord{record},
-	); err != nil {
-		// 正文已经保存，索引失败只记录日志，不影响客户端结果。
+	record := &vector_data.ChatRecord{ID: pointID, Question: question}
+	if err := s.vectorData.UpsertData(context.Background(), []*vector_data.ChatRecord{record}); err != nil {
 		s.log.Error(fmt.Errorf("写入语义索引失败: %w", err))
 	}
+}
+
+// sendTextStream把缓存或系统文本包装成与大模型相同的流式响应。
+func (a *app) sendTextStream(stream proto.Chat_ChatCompletionStreamServer, id, text, object string) error {
+	if err := stream.Send(a.buildChatCompletionStreamResponse(id, "", "", object)); err != nil {
+		return err
+	}
+	for _, res := range a.buildChatCompletionStreamResponseList(id, text, object) {
+		if err := stream.Send(res); err != nil {
+			return err
+		}
+	}
+	return stream.Send(a.buildChatCompletionStreamResponse(id, "", "stop", object))
 }

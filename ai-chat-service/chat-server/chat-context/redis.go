@@ -3,9 +3,7 @@ package chat_context
 import (
 	predis "ai-chat-service/pkg/db/redis"
 	"context"
-	"encoding/json"
 	"github.com/redis/go-redis/v9"
-	"time"
 )
 
 type redisCache struct {
@@ -19,27 +17,18 @@ func NewRedisCache() ContextCache {
 	}
 }
 
-func (c *redisCache) Get(key string) (*ChatMessage, error) {
-	key = getCacheKey(key)
-	str, err := c.redisClient.Get(context.Background(), key).Result()
+func (c *redisCache) GetAnswer(question string) (string, bool, error) {
+	str, err := c.redisClient.Get(context.Background(), question).Result()
 	if err == redis.Nil {
-		return nil, nil
+		return "", false, nil
 	}
 	if err != nil {
-		return nil, err
+		return "", false, err
 	}
-	value := &ChatMessage{}
-	err = json.Unmarshal([]byte(str), value)
-	return value, err
+	return str, true, nil
 }
-func (c *redisCache) Set(key string, value *ChatMessage, ttl int) error {
-	key = getCacheKey(key)
-	bytes, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	str := string(bytes)
-	return c.redisClient.SetEx(context.Background(), key, str, time.Duration(ttl)*time.Second).Err()
+func (c *redisCache) SetAnswer(question, answer string) error {
+	return c.redisClient.Set(context.Background(), question, answer, 0).Err()
 }
 func (c *redisCache) Close() {
 	pool := predis.GetPool()
