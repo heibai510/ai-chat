@@ -1,69 +1,359 @@
 package vector_data
 
 import (
-	"ai-chat-service/pkg/config"
+	"bytes"
 	"context"
-	"github.com/tencent/vectordatabase-sdk-go/tcvectordb"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"ai-chat-service/pkg/config"
 )
 
-const CHAT_RECORDS = "chat_records"
-
+// ChatRecord既用于写入Qdrant，也用于返回语义检索结果。
 type ChatRecord struct {
-	ID  string
-	KVs map[string]string
+	// ID是Qdrant point ID，写入时使用用户问题的消息UUID。
+	ID string
+
+	// Question是需要生成向量、参与相似度检索的用户问题。
+	Question string
+
+	// AnswerID用于从KVStore读取对应的AI回答。
+	AnswerID string
+
+	// Score是Qdrant返回的余弦相似度。
+	Score float32
 }
+
 type IChatRecordsData interface {
+	// UpsertData生成问题向量并写入Qdrant。
 	UpsertData(ctx context.Context, list []*ChatRecord) error
-	QueryData(ctx context.Context, text map[string][]string) (id string, score float32, err error)
+
+	// QueryData生成查询向量并返回最相似的历史问题。
+	QueryData(ctx context.Context, question string) ([]*ChatRecord, error)
 }
 
 type chatRecordsData struct {
-	config   *config.Config
-	vectorDB *tcvectordb.Client
+	config *config.Config
+	client *http.Client
 }
 
-func NewChatRecordsData(config *config.Config, vectorDB *tcvectordb.Client) IChatRecordsData {
+type embeddingRequest struct {
+	Texts []string `json:"texts"`
+	Type  string   `json:"type"`
+}
+
+type embeddingResponse struct {
+	Model     string      `json:"model"`
+	Dimension int         `json:"dimension"`
+	Count     int         `json:"count"`
+	Vectors   [][]float32 `json:"vectors"`
+}
+
+type qdrantPoint struct {
+	ID      string            `json:"id"`
+	Vector  []float32         `json:"vector"`
+	Payload map[string]string `json:"payload"`
+}
+
+type qdrantUpsertRequest struct {
+	Points []qdrantPoint `json:"points"`
+}
+
+type qdrantQueryRequest struct {
+	Query          []float32 `json:"query"`
+	Limit          int       `json:"limit"`
+	WithPayload    bool      `json:"with_payload"`
+	ScoreThreshold float32   `json:"score_threshold,omitempty"`
+}
+
+type qdrantQueryResponse struct {
+	Result struct {
+		Points []struct {
+			ID      json.RawMessage `json:"id"`
+			Score   float32         `json:"score"`
+			Payload struct {
+				Question string `json:"question"`
+				AnswerID string `json:"answer_id"`
+			} `json:"payload"`
+		} `json:"points"`
+	} `json:"result"`
+}
+
+func NewChatRecordsData(cnf *config.Config) IChatRecordsData {
 	return &chatRecordsData{
-		config:   config,
-		vectorDB: vectorDB,
+		config: cnf,
+		client: &http.Client{
+			// 具体阶段仍使用配置中的context超时。
+			// 这里作为最终保护，防止连接永久挂起。
+			Timeout: 10 * time.Second,
+		},
 	}
 }
-func (data *chatRecordsData) UpsertData(ctx context.Context, list []*ChatRecord) error {
-	database := data.config.VectorDB.Database
-	collection := CHAT_RECORDS
-	coll := data.vectorDB.Database(database).Collection(collection)
-	documentList := make([]tcvectordb.Document, 0, len(list))
-	for _, l := range list {
-		doc := tcvectordb.Document{
-			Id: l.ID,
-		}
-		doc.Fields = make(map[string]tcvectordb.Field, len(l.KVs))
-		for k, v := range l.KVs {
-			doc.Fields[k] = tcvectordb.Field{Val: v}
-		}
-		documentList = append(documentList, doc)
+
+func (data *chatRecordsData) UpsertData(
+	ctx context.Context,
+	list []*ChatRecord,
+) error {
+	if !data.config.SemanticSearch.Enabled || len(list) == 0 {
+		return nil
 	}
-	_, err := coll.Upsert(ctx, documentList)
+
+	texts := make([]string, 0, len(list))
+	validRecords := make([]*ChatRecord, 0, len(list))
+
+	for _, record := range list {
+		if record == nil ||
+			strings.TrimSpace(record.ID) == "" ||
+			strings.TrimSpace(record.Question) == "" ||
+			strings.TrimSpace(record.AnswerID) == "" {
+			continue
+		}
+
+		validRecords = append(validRecords, record)
+		texts = append(texts, record.Question)
+	}
+
+	if len(validRecords) == 0 {
+		return nil
+	}
+
+	vectors, err := data.embed(ctx, texts, "document")
+	if err != nil {
+		return fmt.Errorf("生成文档向量失败: %w", err)
+	}
+
+	if len(vectors) != len(validRecords) {
+		return fmt.Errorf(
+			"向量数量不匹配: records=%d vectors=%d",
+			len(validRecords),
+			len(vectors),
+		)
+	}
+
+	points := make([]qdrantPoint, 0, len(validRecords))
+	for index, record := range validRecords {
+		points = append(points, qdrantPoint{
+			ID:     record.ID,
+			Vector: vectors[index],
+			Payload: map[string]string{
+				"question":        record.Question,
+				"answer_id":       record.AnswerID,
+				"embedding_model": data.config.Embedding.Model,
+			},
+		})
+	}
+
+	requestBody := qdrantUpsertRequest{Points: points}
+	requestURL := fmt.Sprintf(
+		"%s/collections/%s/points?wait=true",
+		strings.TrimRight(data.config.SemanticSearch.QdrantURL, "/"),
+		url.PathEscape(data.config.SemanticSearch.Collection),
+	)
+
+	qdrantCtx, cancel := context.WithTimeout(
+		ctx,
+		configuredDuration(data.config.SemanticSearch.TimeoutMs, time.Second),
+	)
+	defer cancel()
+
+	if err := data.doJSON(
+		qdrantCtx,
+		http.MethodPut,
+		requestURL,
+		requestBody,
+		nil,
+	); err != nil {
+		return fmt.Errorf("写入Qdrant失败: %w", err)
+	}
+
+	return nil
+}
+
+func (data *chatRecordsData) QueryData(
+	ctx context.Context,
+	question string,
+) ([]*ChatRecord, error) {
+	if !data.config.SemanticSearch.Enabled ||
+		strings.TrimSpace(question) == "" {
+		return nil, nil
+	}
+
+	vectors, err := data.embed(ctx, []string{question}, "query")
+	if err != nil {
+		return nil, fmt.Errorf("生成查询向量失败: %w", err)
+	}
+
+	if len(vectors) != 1 {
+		return nil, fmt.Errorf("Embedding服务没有返回查询向量")
+	}
+
+	topK := data.config.SemanticSearch.TopK
+	if topK <= 0 {
+		topK = 3
+	}
+
+	requestBody := qdrantQueryRequest{
+		Query:          vectors[0],
+		Limit:          topK,
+		WithPayload:    true,
+		ScoreThreshold: data.config.SemanticSearch.ScoreThreshold,
+	}
+
+	requestURL := fmt.Sprintf(
+		"%s/collections/%s/points/query",
+		strings.TrimRight(data.config.SemanticSearch.QdrantURL, "/"),
+		url.PathEscape(data.config.SemanticSearch.Collection),
+	)
+
+	qdrantCtx, cancel := context.WithTimeout(
+		ctx,
+		configuredDuration(data.config.SemanticSearch.TimeoutMs, time.Second),
+	)
+	defer cancel()
+
+	var response qdrantQueryResponse
+	if err := data.doJSON(
+		qdrantCtx,
+		http.MethodPost,
+		requestURL,
+		requestBody,
+		&response,
+	); err != nil {
+		return nil, fmt.Errorf("查询Qdrant失败: %w", err)
+	}
+
+	records := make([]*ChatRecord, 0, len(response.Result.Points))
+	for _, point := range response.Result.Points {
+		if point.Payload.AnswerID == "" {
+			continue
+		}
+
+		records = append(records, &ChatRecord{
+			Question: point.Payload.Question,
+			AnswerID: point.Payload.AnswerID,
+			Score:    point.Score,
+		})
+	}
+
+	return records, nil
+}
+
+func (data *chatRecordsData) embed(
+	ctx context.Context,
+	texts []string,
+	embeddingType string,
+) ([][]float32, error) {
+	requestBody := embeddingRequest{
+		Texts: texts,
+		Type:  embeddingType,
+	}
+
+	requestURL := strings.TrimRight(data.config.Embedding.URL, "/") + "/embed"
+
+	embeddingCtx, cancel := context.WithTimeout(
+		ctx,
+		configuredDuration(data.config.Embedding.TimeoutMs, 3*time.Second),
+	)
+	defer cancel()
+
+	var response embeddingResponse
+	if err := data.doJSON(
+		embeddingCtx,
+		http.MethodPost,
+		requestURL,
+		requestBody,
+		&response,
+	); err != nil {
+		return nil, err
+	}
+
+	if response.Count != len(texts) ||
+		len(response.Vectors) != len(texts) {
+		return nil, fmt.Errorf(
+			"Embedding响应数量不匹配: request=%d response=%d",
+			len(texts),
+			len(response.Vectors),
+		)
+	}
+
+	expectedDimension := data.config.Embedding.Dimension
+	if expectedDimension > 0 {
+		for index, vector := range response.Vectors {
+			if len(vector) != expectedDimension {
+				return nil, fmt.Errorf(
+					"第%d个向量维度错误: expected=%d actual=%d",
+					index,
+					expectedDimension,
+					len(vector),
+				)
+			}
+		}
+	}
+
+	return response.Vectors, nil
+}
+
+func (data *chatRecordsData) doJSON(
+	ctx context.Context,
+	method string,
+	requestURL string,
+	requestValue interface{},
+	responseValue interface{},
+) error {
+	body, err := json.Marshal(requestValue)
 	if err != nil {
 		return err
 	}
+
+	request, err := http.NewRequestWithContext(
+		ctx,
+		method,
+		requestURL,
+		bytes.NewReader(body),
+	)
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Content-Type", "application/json")
+
+	response, err := data.client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		errorBody, _ := io.ReadAll(io.LimitReader(response.Body, 16*1024))
+		return fmt.Errorf(
+			"HTTP状态码=%d 响应=%s",
+			response.StatusCode,
+			strings.TrimSpace(string(errorBody)),
+		)
+	}
+
+	if responseValue == nil {
+		_, _ = io.Copy(io.Discard, response.Body)
+		return nil
+	}
+
+	decoder := json.NewDecoder(
+		io.LimitReader(response.Body, 16*1024*1024),
+	)
+	if err := decoder.Decode(responseValue); err != nil {
+		return err
+	}
+
 	return nil
 }
-func (data *chatRecordsData) QueryData(ctx context.Context, text map[string][]string) (id string, score float32, err error) {
-	database := data.config.VectorDB.Database
-	collection := CHAT_RECORDS
-	coll := data.vectorDB.Database(database).Collection(collection)
-	result, err := coll.SearchByText(ctx, text, &tcvectordb.SearchDocumentParams{
-		Params: &tcvectordb.SearchDocParams{Ef: 100},
-		Limit:  1,
-	})
-	if err != nil {
-		return "", 0, err
-	}
-	if len(result.Documents) > 0 && len(result.Documents[0]) > 0 {
-		doc := result.Documents[0][0]
-		return doc.Id, doc.Score, nil
 
+func configuredDuration(milliseconds int, defaultValue time.Duration) time.Duration {
+	if milliseconds <= 0 {
+		return defaultValue
 	}
-	return "", 0, nil
+	return time.Duration(milliseconds) * time.Millisecond
 }

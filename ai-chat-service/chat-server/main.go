@@ -10,7 +10,6 @@ import (
 	"ai-chat-service/interceptor"
 	"ai-chat-service/pkg/config"
 	"ai-chat-service/pkg/db/mysql"
-	"ai-chat-service/pkg/db/vector"
 	"ai-chat-service/pkg/log"
 	"ai-chat-service/proto"
 	"flag"
@@ -58,8 +57,6 @@ func main() {
 	if err := chat_context.InitContextCache(cnf); err != nil {
 		log.Fatal(err)
 	}
-	// 初始化向量数据库
-	vector.InitDB(cnf)
 
 	recordsData := data.NewChatRecordsData(mysql.GetDB())
 
@@ -68,7 +65,15 @@ func main() {
 		log.Fatal(err)
 	}
 	s := grpc.NewServer(grpc.UnaryInterceptor(interceptor.UnaryAuthInterceptor), grpc.StreamInterceptor(metrics_app.NewStreamMiddleware(registry).WrapHandler()))
-	service := server.NewChatService(recordsData, vector_data.NewChatRecordsData(cnf, vector.GetVdb()), cnf, logger, busMetrics)
+
+	service := server.NewChatService(
+		recordsData,
+		vector_data.NewChatRecordsData(cnf),
+		cnf,
+		logger,
+		busMetrics,
+	)
+
 	proto.RegisterChatServer(s, service)
 
 	healthCheckSrv := health.NewServer()

@@ -30,3 +30,12 @@ Thumbs.db
 # Docker镜像导出文件
 *.docker.tar
 docker-images/
+
+
+.cache/
+models/
+
+embedding-service/.venv/
+embedding-service/__pycache__/
+__pycache__/
+*.pyc

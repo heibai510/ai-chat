@@ -78,6 +78,23 @@ type Config struct {
 		ReadConsistency    string
 		IdleConnTimeout    int
 	}
+	// Embedding配置文本向量生成服务。
+	Embedding struct {
+		URL       string `mapstructure:"url"`
+		Model     string `mapstructure:"model"`
+		Dimension int    `mapstructure:"dimension"`
+		TimeoutMs int    `mapstructure:"timeout_ms"`
+	}
+	// SemanticSearch配置Qdrant全局语义检索。
+	SemanticSearch struct {
+		Enabled           bool    `mapstructure:"enabled"`
+		QdrantURL         string  `mapstructure:"qdrant_url"`
+		Collection        string  `mapstructure:"collection"`
+		TopK              int     `mapstructure:"top_k"`
+		ScoreThreshold    float32 `mapstructure:"score_threshold"`
+		TimeoutMs         int     `mapstructure:"timeout_ms"`
+		MaxReferenceChars int     `mapstructure:"max_reference_chars"`
+	} `mapstructure:"semantic_search"`
 }
 
 var conf *Config
