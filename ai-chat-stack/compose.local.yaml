@@ -115,6 +115,10 @@ services:
     restart: unless-stopped
 
   chat-service:
+    environment:
+      HTTP_PROXY: "http://192.168.189.1:7897"
+      HTTPS_PROXY: "http://192.168.189.1:7897"
+      NO_PROXY: "127.0.0.1,localhost,192.168.189.128,192.168.189.132"
     image: ai-chat/chat-service:local
     build:
       context: ../ai-chat-service

@@ -38,13 +38,19 @@ mdi.use(mdKatex, { blockClass: 'katexmath-block rounded-md p-[10px]', errorColor
 
 const wrapClass = computed(() => {
   return [
-    'text-wrap',
     'min-w-[20px]',
-    'rounded-md',
-    isMobile.value ? 'p-2' : 'px-3 py-2',
-    props.inversion ? 'bg-[#d2f9d1]' : 'bg-[#f4f6f8]',
-    props.inversion ? 'dark:bg-[#a1dc95]' : 'dark:bg-[#1e1e20]',
-    props.inversion ? 'message-request' : 'message-reply',
+    'break-words',
+    props.inversion
+      ? [
+          'max-w-[85%]',
+          'rounded-2xl',
+          'bg-emerald-100',
+          'px-4',
+          isMobile.value ? 'py-2' : 'py-2.5',
+          'text-slate-900',
+          'message-request',
+        ]
+      : ['w-full', 'max-w-[72ch]', 'bg-transparent', 'p-0', 'text-slate-800', 'message-reply'],
     { 'text-red-500': props.error },
   ]
 })
@@ -64,7 +70,7 @@ defineExpose({ textRef })
 </script>
 
 <template>
-  <div class="text-black" :class="wrapClass">
+  <div :class="wrapClass">
     <template v-if="loading">
       <span class="dark:text-white w-[4px] h-[20px] block animate-blink" />
     </template>

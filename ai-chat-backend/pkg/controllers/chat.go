@@ -54,7 +54,22 @@ type ChatMessage struct {
 	TokenCount      int                                                 `json:"tokenCount"`
 	ParentMessageId string                                              `json:"parentMessageId"`
 	// Source标记回答来自KVStore缓存、大模型或系统拦截回复。
-	Source string `json:"source"`
+	Source           string `json:"source"`
+	UsageFinal       bool   `json:"usageFinal"`
+	PromptTokens     int    `json:"promptTokens"`
+	CompletionTokens int    `json:"completionTokens"`
+	TotalTokens      int    `json:"totalTokens"`
+	SavedTokens      int    `json:"savedTokens"`
+}
+
+// streamTokenUsage是chat-service在流结束时发送的统计控制帧。
+// 该结构只用于更新页面会话汇总，不会把JSON追加到AI回答正文。
+type streamTokenUsage struct {
+	Source           string `json:"source"`
+	PromptTokens     int    `json:"promptTokens"`
+	CompletionTokens int    `json:"completionTokens"`
+	TotalTokens      int    `json:"totalTokens"`
+	SavedTokens      int    `json:"savedTokens"`
 }
 
 func NewChatService(config *config.Config, log log.ILogger) (*ChatService, error) {
@@ -145,22 +160,41 @@ func (chat *ChatService) ChatProcess(ctx *gin.Context) {
 		if rsp.Id != "" {
 			result.ID = rsp.Id
 		}
-		switch rsp.Object {
-		case "chat.completion.cache":
-			result.Source = "cache"
-		case "chat.completion.system":
-			result.Source = "system"
-		default:
-			result.Source = "llm"
-		}
-
-		if len(rsp.Choices) > 0 {
-			content := rsp.Choices[0].Delta.Content
-			result.Delta = content
-			if len(content) > 0 {
-				result.Text += content
+		result.UsageFinal = false
+		if rsp.Object == "chat.completion.usage" {
+			if len(rsp.Choices) > 0 && rsp.Choices[0].Delta != nil {
+				usage := streamTokenUsage{}
+				if err := json.Unmarshal([]byte(rsp.Choices[0].Delta.Content), &usage); err != nil {
+					chat.log.Error(fmt.Errorf("token统计控制帧解析失败: %w", err))
+					continue
+				}
+				result.Source = usage.Source
+				result.PromptTokens = usage.PromptTokens
+				result.CompletionTokens = usage.CompletionTokens
+				result.TotalTokens = usage.TotalTokens
+				result.TokenCount = usage.TotalTokens
+				result.SavedTokens = usage.SavedTokens
+				result.UsageFinal = true
+				result.Delta = ""
 			}
-			result.Detail = rsp
+		} else {
+			switch rsp.Object {
+			case "chat.completion.cache":
+				result.Source = "cache"
+			case "chat.completion.system":
+				result.Source = "system"
+			default:
+				result.Source = "llm"
+			}
+
+			if len(rsp.Choices) > 0 && rsp.Choices[0].Delta != nil {
+				content := rsp.Choices[0].Delta.Content
+				result.Delta = content
+				if len(content) > 0 {
+					result.Text += content
+				}
+				result.Detail = rsp
+			}
 		}
 
 		bts, err := json.Marshal(result)

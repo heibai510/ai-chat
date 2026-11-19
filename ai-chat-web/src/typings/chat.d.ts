@@ -44,5 +44,10 @@ declare namespace Chat {
 		role: string
 		source: 'cache' | 'llm' | 'system'
 		text: string
+		usageFinal: boolean
+		promptTokens: number
+		completionTokens: number
+		totalTokens: number
+		savedTokens: number
 	}
 }

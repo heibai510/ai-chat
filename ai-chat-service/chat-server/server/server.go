@@ -24,7 +24,18 @@ const (
 	cacheHitScoreThreshold float32 = 0.7
 	responseObjectCache            = "chat.completion.cache"
 	responseObjectSystem           = "chat.completion.system"
+	responseObjectUsage            = "chat.completion.usage"
 )
+
+// streamTokenUsage通过一个独立控制帧把本次请求的token统计传给后端。
+// 控制帧不会作为聊天正文展示；缓存命中时TotalTokens为0，SavedTokens为预计节省量。
+type streamTokenUsage struct {
+	Source           string `json:"source"`
+	PromptTokens     int    `json:"promptTokens"`
+	CompletionTokens int    `json:"completionTokens"`
+	TotalTokens      int    `json:"totalTokens"`
+	SavedTokens      int    `json:"savedTokens"`
+}
 
 type chatService struct {
 	proto.UnimplementedChatServer
@@ -109,10 +120,19 @@ func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stre
 	}
 	if !ok {
 		s.busMetrics.SensitiveQuestionsTotalCounter.Inc()
-		return app.sendTextStream(stream, uuid.New().String(), msg, responseObjectSystem)
+		return app.sendTextStream(stream, uuid.New().String(), msg, responseObjectSystem, streamTokenUsage{Source: "system"})
 	}
 	if answer, hit := s.loadCachedAnswer(stream.Context(), answerCache, in.Message); hit {
-		return app.sendTextStream(stream, uuid.New().String(), answer, responseObjectCache)
+		usage := streamTokenUsage{Source: "cache"}
+		promptTokens, completionTokens, tokenErr := app.estimateResponseTokens(in, answer)
+		if tokenErr != nil {
+			s.log.Error(fmt.Errorf("计算缓存节省token失败: %w", tokenErr))
+		} else {
+			usage.PromptTokens = promptTokens
+			usage.CompletionTokens = completionTokens
+			usage.SavedTokens = promptTokens + completionTokens
+		}
+		return app.sendTextStream(stream, uuid.New().String(), answer, responseObjectCache, usage)
 	}
 
 	client := app.getOpenaiClient()
@@ -170,6 +190,14 @@ func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stre
 	}
 	if resultID == "" {
 		resultID = uuid.New().String()
+	}
+	if err := app.sendTokenUsage(stream, resultID, streamTokenUsage{
+		Source:           "llm",
+		PromptTokens:     tokens,
+		CompletionTokens: resultTokens,
+		TotalTokens:      tokens + resultTokens,
+	}); err != nil {
+		return err
 	}
 
 	go s.saveQuestionAnswerAndSemantic(in.Id, in.Message, completionContent)
@@ -239,8 +267,34 @@ func (s *chatService) saveQuestionAnswerAndSemantic(pointID, question, answer st
 	}
 }
 
-// sendTextStream把缓存或系统文本包装成与大模型相同的流式响应。
-func (a *app) sendTextStream(stream proto.Chat_ChatCompletionStreamServer, id, text, object string) error {
+// estimateResponseTokens计算如果本次缓存请求改走大模型，预计会使用的输入和输出token。
+func (a *app) estimateResponseTokens(in *proto.ChatCompletionRequest, answer string) (int, int, error) {
+	_, promptTokens, _, _, err := a.buildChatCompletionRequest(in, true)
+	if err != nil {
+		return 0, 0, err
+	}
+	answerMessage := openai.ChatCompletionMessage{
+		Role:    openai.ChatMessageRoleAssistant,
+		Content: answer,
+	}
+	completionTokens, err := tokenizer.GetTokens(&answerMessage, a.openaiConf.Model)
+	if err != nil {
+		return 0, 0, err
+	}
+	return promptTokens, completionTokens, nil
+}
+
+// sendTokenUsage发送仅供后端统计使用的控制帧，不把统计JSON混入回答正文。
+func (a *app) sendTokenUsage(stream proto.Chat_ChatCompletionStreamServer, id string, usage streamTokenUsage) error {
+	payload, err := json.Marshal(usage)
+	if err != nil {
+		return err
+	}
+	return stream.Send(a.buildChatCompletionStreamResponse(id, string(payload), "", responseObjectUsage))
+}
+
+// sendTextStream把缓存或系统文本包装成与大模型相同的流式响应，并在结尾发送统计控制帧。
+func (a *app) sendTextStream(stream proto.Chat_ChatCompletionStreamServer, id, text, object string, usage streamTokenUsage) error {
 	if err := stream.Send(a.buildChatCompletionStreamResponse(id, "", "", object)); err != nil {
 		return err
 	}
@@ -249,5 +303,8 @@ func (a *app) sendTextStream(stream proto.Chat_ChatCompletionStreamServer, id, t
 			return err
 		}
 	}
-	return stream.Send(a.buildChatCompletionStreamResponse(id, "", "stop", object))
+	if err := stream.Send(a.buildChatCompletionStreamResponse(id, "", "stop", object)); err != nil {
+		return err
+	}
+	return a.sendTokenUsage(stream, id, usage)
 }

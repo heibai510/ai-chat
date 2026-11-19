@@ -132,13 +132,13 @@ async function onConversation() {
                 inversion: false,
                 error: false,
                 loading: false,
-				source: data.source,
+                source: data.source,
                 conversationOptions: { conversationId: data.conversationId, parentMessageId: data.id },
                 requestOptions: { prompt: message, options: { ...options } },
               },
             )
 
-            if (openLongReply && data.detail.choices[0].finish_reason === 'length') {
+            if (!data.usageFinal && openLongReply && data.detail.choices[0].finish_reason === 'length') {
               options.parentMessageId = data.id
               lastText = data.text
               message = ''
@@ -263,7 +263,7 @@ async function onRegenerate(index: number) {
                 inversion: false,
                 error: false,
                 loading: false,
-				source: data.source,
+                source: data.source,
                 conversationOptions: { conversationId: data.conversationId, parentMessageId: data.id },
                 requestOptions: { prompt: message, ...options },
               },
@@ -467,7 +467,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="flex flex-col w-full h-full">
+  <div class="flex h-full w-full flex-col bg-slate-50 text-slate-900">
     <HeaderComponent
       v-if="isMobile"
       :using-context="usingContext"
@@ -483,7 +483,7 @@ onUnmounted(() => {
         <div
           id="image-wrapper"
           class="w-full max-w-screen-xl m-auto dark:bg-[#101014]"
-          :class="[isMobile ? 'p-2' : 'p-4']"
+          :class="[isMobile ? 'max-w-4xl bg-white p-4' : 'max-w-4xl bg-white px-8 py-10']"
         >
           <template v-if="!dataSources.length">
             <div class="flex items-center justify-center mt-4 text-center text-neutral-300">
@@ -496,12 +496,13 @@ onUnmounted(() => {
               <Message
                 v-for="(item, index) of dataSources"
                 :key="index"
+                :show-time="index === 0 || item.inversion"
                 :date-time="item.dateTime"
                 :text="item.text"
                 :inversion="item.inversion"
                 :error="item.error"
                 :loading="item.loading"
-				:source="item.source"
+                :source="item.source"
                 @regenerate="onRegenerate(index)"
                 @delete="handleDelete(index)"
               />
@@ -518,7 +519,7 @@ onUnmounted(() => {
         </div>
       </div>
     </main>
-    <footer :class="footerClass">
+    <footer class="border-t border-slate-200 bg-white/95 backdrop-blur" :class="footerClass">
       <div class="w-full max-w-screen-xl m-auto">
         <div class="flex items-center justify-between space-x-2">
           <HoverButton @click="handleClear">
