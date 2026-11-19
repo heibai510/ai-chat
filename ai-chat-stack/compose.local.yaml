@@ -1,6 +1,49 @@
 name: ai-chat-local
 
 services:
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: ai-chat-qdrant
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - ai-chat-qdrant-data:/qdrant/storage
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "bash -c ': >/dev/tcp/127.0.0.1/6333'"
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  embedding-service:
+    image: ai-chat/embedding-service:local
+    build:
+      context: ../embedding-service
+      dockerfile: Dockerfile
+      network: host
+    network_mode: host
+    environment:
+      EMBEDDING_MODEL_PATH: /models/bge-small-zh-v1.5
+      EMBEDDING_CPU_THREADS: "2"
+    volumes:
+      - ../models/bge-small-zh-v1.5:/models/bge-small-zh-v1.5:ro
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).read()"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 90s
+    init: true
+    restart: unless-stopped
+
   tokenizer:
     image: ai-chat/tokenizer:local
     build:
@@ -81,10 +124,18 @@ services:
     volumes:
       - ../ai-chat-service/dev.local.yaml:/app/config.yaml:ro
     depends_on:
-      - tokenizer
-      - sensitive-filter
-      - keywords-filter
-      - openai-api-proxy
+      qdrant:
+        condition: service_healthy
+      embedding-service:
+        condition: service_healthy
+      tokenizer:
+        condition: service_started
+      sensitive-filter:
+        condition: service_started
+      keywords-filter:
+        condition: service_started
+      openai-api-proxy:
+        condition: service_started
     init: true
     restart: unless-stopped
 
@@ -101,3 +152,8 @@ services:
       - chat-service
     init: true
     restart: unless-stopped
+
+volumes:
+  ai-chat-qdrant-data:
+    external: true
+    name: ai-chat-qdrant-data

@@ -1,0 +1,8 @@
+.venv/bin/
+.venv/include/
+.venv/lib64
+.venv/pyvenv.cfg
+__pycache__/
+*.pyc
+*.pyo
+test_*.py
