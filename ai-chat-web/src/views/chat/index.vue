@@ -32,15 +32,28 @@ useCopyCode()
 const { isMobile } = useBasicLayout()
 const { addChat, updateChat, updateChatSome, getChatByUuidAndIndex } = useChat()
 const { scrollRef, scrollToBottom, scrollToBottomIfAtBottom } = useScroll()
-const { usingContext, toggleUsingContext } = useUsingContext()
+const { usingContext } = useUsingContext()
 
 const { uuid } = route.params as { uuid: string }
 
 const dataSources = computed(() => chatStore.getChatByUuid(+uuid))
 const conversationList = computed(() => dataSources.value.filter(item => (!item.inversion && !item.error)))
+const sessionTokenStats = computed(() => {
+  return dataSources.value.reduce(
+    (stats, item) => {
+      if (item.source === 'cache')
+        stats.saved += Math.max(0, item.savedTokens ?? 0)
+      if (item.source === 'llm')
+        stats.consumed += Math.max(0, item.totalTokens ?? 0)
+      return stats
+    },
+    { saved: 0, consumed: 0 },
+  )
+})
 
 const prompt = ref<string>('')
 const loading = ref<boolean>(false)
+const activeResponseIndex = ref<number | null>(null)
 const inputRef = ref<Ref | null>(null)
 
 // 添加PromptStore
@@ -54,6 +67,14 @@ dataSources.value.forEach((item, index) => {
   if (item.loading)
     updateChatSome(+uuid, index, { loading: false })
 })
+
+function formatToken(value: number) {
+  if (value >= 1_000_000)
+    return (value / 1_000_000).toFixed(1) + 'M'
+  if (value >= 1_000)
+    return (value / 1_000).toFixed(1) + 'K'
+  return String(value)
+}
 
 function handleSubmit() {
   onConversation()
@@ -104,6 +125,7 @@ async function onConversation() {
       requestOptions: { prompt: message, options: { ...options } },
     },
   )
+  activeResponseIndex.value = dataSources.value.length - 1
   scrollToBottom()
 
   try {
@@ -128,11 +150,13 @@ async function onConversation() {
               dataSources.value.length - 1,
               {
                 dateTime: new Date().toLocaleString(),
-                text: lastText + data.text ?? '',
+                text: lastText + (data.text ?? ''),
                 inversion: false,
                 error: false,
-                loading: false,
+                loading: true,
                 source: data.source,
+                savedTokens: data.savedTokens,
+                totalTokens: data.totalTokens,
                 conversationOptions: { conversationId: data.conversationId, parentMessageId: data.id },
                 requestOptions: { prompt: message, options: { ...options } },
               },
@@ -202,6 +226,8 @@ async function onConversation() {
     scrollToBottomIfAtBottom()
   }
   finally {
+    updateChatSome(+uuid, dataSources.value.length - 1, { loading: false })
+    activeResponseIndex.value = null
     loading.value = false
   }
 }
@@ -222,6 +248,7 @@ async function onRegenerate(index: number) {
     options = { ...requestOptions.options }
 
   loading.value = true
+  activeResponseIndex.value = index
 
   updateChat(
     +uuid,
@@ -259,11 +286,13 @@ async function onRegenerate(index: number) {
               index,
               {
                 dateTime: new Date().toLocaleString(),
-                text: lastText + data.text ?? '',
+                text: lastText + (data.text ?? ''),
                 inversion: false,
                 error: false,
-                loading: false,
+                loading: true,
                 source: data.source,
+                savedTokens: data.savedTokens,
+                totalTokens: data.totalTokens,
                 conversationOptions: { conversationId: data.conversationId, parentMessageId: data.id },
                 requestOptions: { prompt: message, ...options },
               },
@@ -313,6 +342,8 @@ async function onRegenerate(index: number) {
     )
   }
   finally {
+    updateChatSome(+uuid, index, { loading: false })
+    activeResponseIndex.value = null
     loading.value = false
   }
 }
@@ -406,6 +437,12 @@ function handleEnter(event: KeyboardEvent) {
 
 function handleStop() {
   if (loading.value) {
+    if (activeResponseIndex.value !== null) {
+      updateChatSome(+uuid, activeResponseIndex.value, {
+        loading: false,
+        source: 'stopped',
+      })
+    }
     controller.abort()
     loading.value = false
   }
@@ -467,14 +504,64 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="flex h-full w-full flex-col bg-slate-50 text-slate-900">
-    <HeaderComponent
-      v-if="isMobile"
-      :using-context="usingContext"
-      @export="handleExport"
-      @toggle-using-context="toggleUsingContext"
-    />
-    <main class="flex-1 overflow-hidden">
+  <div class="flex h-full w-full bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    <aside
+      v-if="!isMobile"
+      class="flex w-[220px] shrink-0 flex-col border-r border-sky-100 bg-sky-50 dark:border-slate-800 dark:bg-slate-900"
+      aria-label="会话统计与工具"
+    >
+      <section class="px-5 py-6">
+        <h2 class="text-sm font-semibold text-slate-700 dark:text-slate-200">
+          本次会话
+        </h2>
+        <dl class="mt-6 space-y-6">
+          <div>
+            <dt class="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <SvgIcon icon="ri:database-2-line" class="text-sm" />
+              缓存节省
+            </dt>
+            <dd class="mt-2 text-2xl font-semibold tabular-nums tracking-tight text-slate-900 dark:text-slate-100">
+              {{ formatToken(sessionTokenStats.saved) }}
+              <span class="ml-1 text-xs font-medium tracking-normal text-slate-400 dark:text-slate-500">Tokens</span>
+            </dd>
+          </div>
+          <div>
+            <dt class="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <SvgIcon icon="ri:cpu-line" class="text-sm" />
+              大模型消耗
+            </dt>
+            <dd class="mt-2 text-2xl font-semibold tabular-nums tracking-tight text-slate-900 dark:text-slate-100">
+              {{ formatToken(sessionTokenStats.consumed) }}
+              <span class="ml-1 text-xs font-medium tracking-normal text-slate-400 dark:text-slate-500">Tokens</span>
+            </dd>
+          </div>
+        </dl>
+      </section>
+      <div class="mt-auto flex items-center gap-1 border-t border-sky-100 px-4 py-4 dark:border-slate-800">
+        <button
+          class="inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-500 transition hover:bg-sky-100 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-300 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+          title="清空当前会话"
+          aria-label="清空当前会话"
+          @click="handleClear"
+        >
+          <SvgIcon icon="ri:delete-bin-line" />
+        </button>
+        <button
+          class="inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-500 transition hover:bg-sky-100 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-300 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+          title="下载当前对话"
+          aria-label="下载当前对话"
+          @click="handleExport"
+        >
+          <SvgIcon icon="ri:download-2-line" />
+        </button>
+      </div>
+    </aside>
+    <div class="flex min-w-0 flex-1 flex-col bg-white dark:bg-slate-950">
+      <HeaderComponent
+        v-if="isMobile"
+        @export="handleExport"
+      />
+    <main class="min-w-0 flex-1 overflow-hidden bg-white dark:bg-slate-950">
       <div
         id="scrollRef"
         ref="scrollRef"
@@ -482,17 +569,19 @@ onUnmounted(() => {
       >
         <div
           id="image-wrapper"
-          class="w-full max-w-screen-xl m-auto dark:bg-[#101014]"
-          :class="[isMobile ? 'max-w-4xl bg-white p-4' : 'max-w-4xl bg-white px-8 py-10']"
+          class="mx-auto w-full bg-white dark:bg-slate-950"
+          :class="[isMobile ? 'max-w-4xl p-4' : 'max-w-[52rem] px-10 pt-12 pb-[17px]']"
         >
           <template v-if="!dataSources.length">
-            <div class="flex items-center justify-center mt-4 text-center text-neutral-300">
-              <SvgIcon icon="ri:bubble-chart-fill" class="mr-2 text-3xl" />
-              <span>Aha~</span>
+            <div class="flex min-h-[calc(100vh-12rem)] flex-col items-center justify-center text-center">
+              <SvgIcon icon="ri:bubble-chart-fill" class="text-4xl text-sky-300 dark:text-sky-500" />
+              <p class="mt-4 text-base font-medium text-slate-600 dark:text-slate-300">
+                今天想做些什么
+              </p>
             </div>
           </template>
           <template v-else>
-            <div>
+            <div class="pb-[17px]">
               <Message
                 v-for="(item, index) of dataSources"
                 :key="index"
@@ -506,61 +595,104 @@ onUnmounted(() => {
                 @regenerate="onRegenerate(index)"
                 @delete="handleDelete(index)"
               />
-              <div class="sticky bottom-0 left-0 flex justify-center">
-                <NButton v-if="loading" type="warning" @click="handleStop">
-                  <template #icon>
-                    <SvgIcon icon="ri:stop-circle-line" />
-                  </template>
-                  Stop Responding
-                </NButton>
-              </div>
             </div>
           </template>
         </div>
       </div>
     </main>
-    <footer class="border-t border-slate-200 bg-white/95 backdrop-blur" :class="footerClass">
-      <div class="w-full max-w-screen-xl m-auto">
-        <div class="flex items-center justify-between space-x-2">
-          <HoverButton @click="handleClear">
-            <span class="text-xl text-[#4f555e] dark:text-white">
-              <SvgIcon icon="ri:delete-bin-line" />
-            </span>
-          </HoverButton>
-          <HoverButton v-if="!isMobile" @click="handleExport">
-            <span class="text-xl text-[#4f555e] dark:text-white">
-              <SvgIcon icon="ri:download-2-line" />
-            </span>
-          </HoverButton>
-          <HoverButton v-if="!isMobile" @click="toggleUsingContext">
-            <span class="text-xl" :class="{ 'text-[#4b9e5f]': usingContext, 'text-[#a8071a]': !usingContext }">
-              <SvgIcon icon="ri:chat-history-line" />
-            </span>
-          </HoverButton>
-          <NAutoComplete v-model:value="prompt" :options="searchOptions" :render-label="renderOption">
-            <template #default="{ handleInput, handleBlur, handleFocus }">
-              <NInput
-                ref="inputRef"
-                v-model:value="prompt"
-                type="textarea"
-                :placeholder="placeholder"
-                :autosize="{ minRows: 1, maxRows: isMobile ? 4 : 8 }"
-                @input="handleInput"
-                @focus="handleFocus"
-                @blur="handleBlur"
-                @keypress="handleEnter"
-              />
-            </template>
-          </NAutoComplete>
-          <NButton type="primary" :disabled="buttonDisabled" @click="handleSubmit">
-            <template #icon>
-              <span class="dark:text-black">
-                <SvgIcon icon="ri:send-plane-fill" />
+    <footer class="bg-white dark:bg-slate-900" :class="footerClass">
+      <div class="mx-auto w-full max-w-[52rem]">
+        <div class="flex items-end gap-2">
+          <template v-if="isMobile">
+            <HoverButton @click="handleClear">
+              <span class="text-xl text-slate-500 dark:text-slate-300">
+                <SvgIcon icon="ri:delete-bin-line" />
               </span>
-            </template>
-          </NButton>
+            </HoverButton>
+            <HoverButton @click="handleExport">
+              <span class="text-xl text-slate-500 dark:text-slate-300">
+                <SvgIcon icon="ri:download-2-line" />
+              </span>
+            </HoverButton>
+          </template>
+          <div class="relative flex-1">
+            <NAutoComplete class="chat-input" v-model:value="prompt" :options="searchOptions" :render-label="renderOption">
+              <template #default="{ handleInput, handleBlur, handleFocus }">
+                <NInput
+                  ref="inputRef"
+                  v-model:value="prompt"
+                  type="textarea"
+                  :placeholder="placeholder"
+                  :autosize="{ minRows: 3, maxRows: isMobile ? 6 : 8 }"
+                  :input-props="{ style: { paddingRight: '4.25rem', paddingBottom: '2.75rem' } }"
+                  @input="handleInput"
+                  @focus="handleFocus"
+                  @blur="handleBlur"
+                  @keypress="handleEnter"
+                />
+              </template>
+            </NAutoComplete>
+            <NButton
+              :type="loading ? 'error' : 'primary'"
+              :disabled="loading ? false : buttonDisabled"
+              :title="loading ? '停止回答' : '发送消息'"
+              :aria-label="loading ? '停止回答' : '发送消息'"
+              :class="['composer-send-button', !loading && 'send-button']"
+              @click="loading ? handleStop() : handleSubmit()"
+            >
+              <template #icon>
+                <SvgIcon :icon="loading ? 'ri:stop-fill' : 'ri:send-plane-fill'" />
+              </template>
+            </NButton>
+          </div>
         </div>
       </div>
     </footer>
+    </div>
   </div>
 </template>
+
+<style scoped>
+.chat-input :deep(.n-input) {
+  border-color: #dbeafe;
+  border-radius: 1.25rem;
+  background-color: #fff;
+  box-shadow: none;
+}
+
+:deep(.composer-send-button) {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 0.75rem;
+  z-index: 1;
+  width: 2.5rem;
+  min-width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 0.75rem;
+}
+
+.chat-input :deep(.n-input.n-input--focus) {
+  border-color: #7aa2e8;
+  box-shadow: 0 0 0 2px rgba(122, 162, 232, 0.16);
+}
+
+:deep(.send-button) {
+  border-color: #5f87d1 !important;
+  background-color: #5f87d1 !important;
+}
+
+:deep(.send-button:hover) {
+  border-color: #4b73bc !important;
+  background-color: #4b73bc !important;
+}
+
+.dark .chat-input :deep(.n-input) {
+  border-color: #475569;
+  background-color: #29313d;
+}
+
+.dark .chat-input :deep(.n-input.n-input--focus) {
+  border-color: #5b83c9;
+  box-shadow: 0 0 0 2px rgba(91, 131, 201, 0.2);
+}
+</style>

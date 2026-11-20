@@ -6,7 +6,9 @@ declare namespace Chat {
 		inversion?: boolean
 		error?: boolean
 		loading?: boolean
-		source?: 'cache' | 'llm' | 'system'
+		source?: 'cache' | 'llm' | 'system' | 'stopped'
+		savedTokens?: number
+		totalTokens?: number
 		conversationOptions?: ConversationRequest | null
 		requestOptions: { prompt: string; options?: ConversationRequest | null }
 	}

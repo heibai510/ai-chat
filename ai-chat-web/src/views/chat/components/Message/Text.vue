@@ -42,15 +42,17 @@ const wrapClass = computed(() => {
     'break-words',
     props.inversion
       ? [
-          'max-w-[85%]',
-          'rounded-2xl',
-          'bg-emerald-100',
+          'max-w-[70%]',
+          'rounded-xl',
+          'bg-sky-100',
           'px-4',
-          isMobile.value ? 'py-2' : 'py-2.5',
-          'text-slate-900',
+          isMobile.value ? 'py-2' : 'py-3',
+          'text-slate-800',
+          'dark:bg-slate-800',
+          'dark:text-slate-100',
           'message-request',
         ]
-      : ['w-full', 'max-w-[72ch]', 'bg-transparent', 'p-0', 'text-slate-800', 'message-reply'],
+      : ['w-full', 'max-w-none', 'bg-transparent', 'p-0', 'text-[15px]', 'text-slate-800', 'dark:text-slate-100', 'message-reply'],
     { 'text-red-500': props.error },
   ]
 })
@@ -71,11 +73,14 @@ defineExpose({ textRef })
 
 <template>
   <div :class="wrapClass">
-    <template v-if="loading">
-      <span class="dark:text-white w-[4px] h-[20px] block animate-blink" />
+    <template v-if="loading && !text.trim()">
+      <div class="flex items-center gap-2 py-1 text-sm text-slate-400 dark:text-slate-500" role="status" aria-live="polite">
+        <span class="h-1.5 w-1.5 rounded-full bg-slate-400 animate-pulse" />
+        <span>思考中...</span>
+      </div>
     </template>
     <template v-else>
-      <div ref="textRef" class="leading-relaxed break-words">
+      <div ref="textRef" class="break-words" :class="[inversion ? 'leading-6' : 'leading-7']">
         <div v-if="!inversion">
           <div v-if="!asRawText" class="markdown-body" v-html="text" />
           <div v-else class="whitespace-pre-wrap" v-text="text" />

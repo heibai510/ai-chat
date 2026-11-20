@@ -14,7 +14,7 @@ interface Props {
   inversion?: boolean
   error?: boolean
   loading?: boolean
-  source?: 'cache' | 'llm' | 'system'
+  source?: 'cache' | 'llm' | 'system' | 'stopped'
   showTime?: boolean
 }
 
@@ -44,15 +44,25 @@ const sourceLabel = computed(() => {
     return '大模型回答'
   if (props.source === 'system')
     return '系统回复'
+  if (props.source === 'stopped')
+    return '已停止工作'
   return ''
 })
 
-const sourceClass = computed(() => {
+const sourceIcon = computed(() => {
   if (props.source === 'cache')
-    return 'border border-emerald-200 bg-emerald-50 text-emerald-700'
+    return 'ri:database-2-line'
   if (props.source === 'llm')
-    return 'border border-sky-200 bg-sky-50 text-sky-700'
-  return 'border border-slate-200 bg-slate-50 text-slate-600'
+    return 'ri:cpu-line'
+  if (props.source === 'stopped')
+    return 'ri:stop-circle-line'
+  return 'ri:information-line'
+})
+
+const sourceClass = computed(() => {
+  if (props.source === 'stopped')
+    return 'text-red-600 dark:text-red-400'
+  return 'text-slate-400 dark:text-slate-500'
 })
 
 const options = computed(() => {
@@ -102,8 +112,8 @@ function handleRegenerate() {
 <template>
   <div
     ref="messageRef"
-    class="flex w-full mb-8"
-    :class="[inversion ? 'justify-end' : 'justify-start']"
+    class="group flex w-full"
+    :class="[inversion ? 'mb-6 justify-end' : 'mb-12 last:mb-0 justify-start']"
   >
     <div
       class="flex w-full flex-col"
@@ -111,7 +121,7 @@ function handleRegenerate() {
     >
       <time
         v-if="showTime"
-        class="mb-3 text-xs tabular-nums text-slate-400"
+        class="mb-2 text-[11px] font-medium tabular-nums tracking-[0.01em] text-slate-400 dark:text-slate-500"
         :class="[inversion ? 'text-right' : 'text-left']"
       >
         {{ dateTime }}
@@ -128,37 +138,35 @@ function handleRegenerate() {
           :loading="loading"
           :as-raw-text="asRawText"
         />
-        <div class="mt-3 flex items-center gap-1.5">
-          <span
-            v-if="!inversion && sourceLabel"
-            class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium"
-            :class="sourceClass"
-          >
+        <div v-if="!inversion" class="mt-4 flex w-full max-w-none items-center border-t border-sky-100 pt-3 dark:border-slate-800">
+          <span v-if="sourceLabel && !loading" class="inline-flex items-center gap-1.5 text-xs" :class="sourceClass">
+            <SvgIcon :icon="sourceIcon" class="text-sm" />
             {{ sourceLabel }}
           </span>
-          <button
-            v-if="!inversion"
-            class="inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 focus:outline-none focus:ring-2 focus:ring-sky-300"
-            title="重新生成"
-            aria-label="重新生成"
-            @click="handleRegenerate"
-          >
-            <SvgIcon icon="ri:restart-line" />
-          </button>
-          <NDropdown
-            :trigger="isMobile ? 'click' : 'hover'"
-            :placement="inversion ? 'left' : 'right'"
-            :options="options"
-            @select="handleSelect"
-          >
+          <div class="ml-auto flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
             <button
-              class="inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 focus:outline-none focus:ring-2 focus:ring-sky-300"
-              title="更多操作"
-              aria-label="更多操作"
+              class="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition hover:bg-sky-50 hover:text-slate-700 focus:outline-none focus:ring-2 focus:ring-sky-300 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              title="重新生成"
+              aria-label="重新生成"
+              @click="handleRegenerate"
             >
-              <SvgIcon icon="ri:more-2-fill" />
+              <SvgIcon icon="ri:restart-line" />
             </button>
-          </NDropdown>
+            <NDropdown
+              :trigger="isMobile ? 'click' : 'hover'"
+              placement="right"
+              :options="options"
+              @select="handleSelect"
+            >
+              <button
+                class="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition hover:bg-sky-50 hover:text-slate-700 focus:outline-none focus:ring-2 focus:ring-sky-300 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                title="更多操作"
+                aria-label="更多操作"
+              >
+                <SvgIcon icon="ri:more-2-fill" />
+              </button>
+            </NDropdown>
+          </div>
         </div>
       </div>
     </div>

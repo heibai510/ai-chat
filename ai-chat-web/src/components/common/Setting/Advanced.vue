@@ -24,23 +24,18 @@ function handleReset() {
 </script>
 
 <template>
-  <div class="p-4 space-y-5 min-h-[200px]">
-    <div class="space-y-6">
-      <div class="flex items-center space-x-4">
-        <span class="flex-shrink-0 w-[100px]">{{ $t('setting.role') }}</span>
-        <div class="flex-1">
-          <NInput v-model:value="systemMessage" placeholder="" />
-        </div>
-        <NButton size="tiny" text type="primary" @click="updateSettings({ systemMessage })">
-          {{ $t('common.save') }}
-        </NButton>
-      </div>
-      <div class="flex items-center space-x-4">
-        <span class="flex-shrink-0 w-[100px]">&nbsp;</span>
-        <NButton size="small" @click="handleReset">
-          {{ $t('common.reset') }}
-        </NButton>
-      </div>
+  <div class="mx-auto max-w-2xl space-y-6 px-1 py-2 sm:px-2">
+    <div class="grid gap-2 sm:grid-cols-[7rem_minmax(0,1fr)_auto] sm:items-center sm:gap-x-4">
+      <label for="setting-role" class="text-sm font-medium text-slate-700 dark:text-slate-200">{{ $t('setting.role') }}</label>
+      <NInput id="setting-role" v-model:value="systemMessage" placeholder="" />
+      <NButton class="justify-self-start sm:justify-self-end" size="small" text type="primary" @click="updateSettings({ systemMessage })">
+        {{ $t('common.save') }}
+      </NButton>
+    </div>
+    <div class="flex justify-end border-t border-slate-200 dark:border-slate-700 pt-6">
+      <NButton size="small" @click="handleReset">
+        {{ $t('common.reset') }}
+      </NButton>
     </div>
   </div>
 </template>

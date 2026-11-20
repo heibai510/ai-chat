@@ -121,49 +121,41 @@ function handleImportButtonClick(): void {
 </script>
 
 <template>
-  <div class="p-4 space-y-5 min-h-[200px]">
-    <div class="space-y-6">
-      <div class="flex items-center space-x-4">
-        <span class="flex-shrink-0 w-[100px]">{{ $t('setting.avatarLink') }}</span>
-        <div class="flex-1">
-          <NInput v-model:value="avatar" placeholder="" />
-        </div>
-        <NButton size="tiny" text type="primary" @click="updateUserInfo({ avatar })">
+  <div class="mx-auto max-w-2xl space-y-8 px-1 py-2 sm:px-2">
+    <section class="space-y-4">
+      <div class="grid gap-2 sm:grid-cols-[7rem_minmax(0,1fr)_auto] sm:items-center sm:gap-x-4">
+        <label for="setting-avatar" class="text-sm font-medium text-slate-700 dark:text-slate-200">{{ $t('setting.avatarLink') }}</label>
+        <NInput id="setting-avatar" v-model:value="avatar" placeholder="" />
+        <NButton class="justify-self-start sm:justify-self-end" size="small" text type="primary" @click="updateUserInfo({ avatar })">
           {{ $t('common.save') }}
         </NButton>
       </div>
-      <div class="flex items-center space-x-4">
-        <span class="flex-shrink-0 w-[100px]">{{ $t('setting.name') }}</span>
-        <div class="w-[200px]">
-          <NInput v-model:value="name" placeholder="" />
-        </div>
-        <NButton size="tiny" text type="primary" @click="updateUserInfo({ name })">
+      <div class="grid gap-2 sm:grid-cols-[7rem_minmax(0,1fr)_auto] sm:items-center sm:gap-x-4">
+        <label for="setting-name" class="text-sm font-medium text-slate-700 dark:text-slate-200">{{ $t('setting.name') }}</label>
+        <NInput id="setting-name" v-model:value="name" placeholder="" />
+        <NButton class="justify-self-start sm:justify-self-end" size="small" text type="primary" @click="updateUserInfo({ name })">
           {{ $t('common.save') }}
         </NButton>
       </div>
-      <div class="flex items-center space-x-4">
-        <span class="flex-shrink-0 w-[100px]">{{ $t('setting.description') }}</span>
-        <div class="flex-1">
-          <NInput v-model:value="description" placeholder="" />
-        </div>
-        <NButton size="tiny" text type="primary" @click="updateUserInfo({ description })">
+      <div class="grid gap-2 sm:grid-cols-[7rem_minmax(0,1fr)_auto] sm:items-center sm:gap-x-4">
+        <label for="setting-description" class="text-sm font-medium text-slate-700 dark:text-slate-200">{{ $t('setting.description') }}</label>
+        <NInput id="setting-description" v-model:value="description" placeholder="" />
+        <NButton class="justify-self-start sm:justify-self-end" size="small" text type="primary" @click="updateUserInfo({ description })">
           {{ $t('common.save') }}
         </NButton>
       </div>
-      <div
-        class="flex items-center space-x-4"
-        :class="isMobile && 'items-start'"
-      >
-        <span class="flex-shrink-0 w-[100px]">{{ $t('setting.chatHistory') }}</span>
+    </section>
 
-        <div class="flex flex-wrap items-center gap-4">
+    <section class="space-y-4 border-t border-slate-200 dark:border-slate-700 pt-6">
+      <div class="grid gap-3 sm:grid-cols-[7rem_minmax(0,1fr)] sm:items-start sm:gap-x-4">
+        <span class="pt-1 text-sm font-medium text-slate-700 dark:text-slate-200">{{ $t('setting.chatHistory') }}</span>
+        <div class="flex flex-wrap gap-2">
           <NButton size="small" @click="exportData">
             <template #icon>
               <SvgIcon icon="ri:download-2-fill" />
             </template>
             {{ $t('common.export') }}
           </NButton>
-
           <input id="fileInput" type="file" style="display:none" @change="importData">
           <NButton size="small" @click="handleImportButtonClick">
             <template #icon>
@@ -171,7 +163,6 @@ function handleImportButtonClick(): void {
             </template>
             {{ $t('common.import') }}
           </NButton>
-
           <NPopconfirm placement="bottom" @positive-click="clearData">
             <template #trigger>
               <NButton size="small">
@@ -185,9 +176,12 @@ function handleImportButtonClick(): void {
           </NPopconfirm>
         </div>
       </div>
-      <div class="flex items-center space-x-4">
-        <span class="flex-shrink-0 w-[100px]">{{ $t('setting.theme') }}</span>
-        <div class="flex flex-wrap items-center gap-4">
+    </section>
+
+    <section class="space-y-5 border-t border-slate-200 dark:border-slate-700 pt-6">
+      <div class="grid gap-3 sm:grid-cols-[7rem_minmax(0,1fr)] sm:items-center sm:gap-x-4">
+        <span class="text-sm font-medium text-slate-700 dark:text-slate-200">{{ $t('setting.theme') }}</span>
+        <div class="flex flex-wrap gap-2">
           <template v-for="item of themeOptions" :key="item.key">
             <NButton
               size="small"
@@ -197,27 +191,27 @@ function handleImportButtonClick(): void {
               <template #icon>
                 <SvgIcon :icon="item.icon" />
               </template>
+              {{ item.label }}
             </NButton>
           </template>
         </div>
       </div>
-      <div class="flex items-center space-x-4">
-        <span class="flex-shrink-0 w-[100px]">{{ $t('setting.language') }}</span>
-        <div class="flex flex-wrap items-center gap-4">
-          <NSelect
-            style="width: 140px"
-            :value="language"
-            :options="languageOptions"
-            @update-value="value => appStore.setLanguage(value)"
-          />
-        </div>
+      <div class="grid gap-3 sm:grid-cols-[7rem_minmax(0,1fr)] sm:items-center sm:gap-x-4">
+        <label for="setting-language" class="text-sm font-medium text-slate-700 dark:text-slate-200">{{ $t('setting.language') }}</label>
+        <NSelect
+          id="setting-language"
+          class="w-full sm:max-w-[180px]"
+          :value="language"
+          :options="languageOptions"
+          @update-value="value => appStore.setLanguage(value)"
+        />
       </div>
-      <div class="flex items-center space-x-4">
-        <span class="flex-shrink-0 w-[100px]">{{ $t('setting.resetUserInfo') }}</span>
-        <NButton size="small" @click="handleReset">
-          {{ $t('common.reset') }}
-        </NButton>
-      </div>
-    </div>
+    </section>
+
+    <section class="flex justify-end border-t border-slate-200 dark:border-slate-700 pt-6">
+      <NButton size="small" @click="handleReset">
+        {{ $t('common.reset') }}
+      </NButton>
+    </section>
   </div>
 </template>
