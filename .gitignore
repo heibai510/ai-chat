@@ -39,3 +39,6 @@ embedding-service/.venv/
 embedding-service/__pycache__/
 __pycache__/
 *.pyc
+
+ai-chat-backend/www/
+ai-chat-backend/www.backup-*/
