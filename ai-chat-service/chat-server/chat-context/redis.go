@@ -18,7 +18,7 @@ func NewRedisCache() ContextCache {
 }
 
 func (c *redisCache) GetAnswer(question string) (string, bool, error) {
-	str, err := c.redisClient.Get(context.Background(), question).Result()
+	str, err := c.redisClient.Get(context.Background(), getAnswerKey(question)).Result()
 	if err == redis.Nil {
 		return "", false, nil
 	}
@@ -28,7 +28,13 @@ func (c *redisCache) GetAnswer(question string) (string, bool, error) {
 	return str, true, nil
 }
 func (c *redisCache) SetAnswer(question, answer string) error {
-	return c.redisClient.Set(context.Background(), question, answer, 0).Err()
+	return c.redisClient.Set(context.Background(), getAnswerKey(question), answer, 0).Err()
+}
+func (c *redisCache) SetQuestionVector(question string, vector []byte) error {
+	return c.redisClient.Set(context.Background(), getVectorKey(question), vector, 0).Err()
+}
+func (c *redisCache) DeleteQuestionVector(question string) error {
+	return c.redisClient.Del(context.Background(), getVectorKey(question)).Err()
 }
 func (c *redisCache) Close() {
 	pool := predis.GetPool()

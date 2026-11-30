@@ -22,11 +22,18 @@ type ChatRecord struct {
 	// Question是需要生成向量、参与相似度检索的用户问题。
 	Question string
 
+	// Vector保存Embedding服务返回的原始float32数组。
+	// 同一份数据会分别写入KVStore和Qdrant，避免重复请求Embedding服务。
+	Vector []float32
+
 	// Score是Qdrant返回的余弦相似度。
 	Score float32
 }
 
 type IChatRecordsData interface {
+	// EmbedData为记录生成文档向量并写入各自的Vector字段。
+	EmbedData(ctx context.Context, list []*ChatRecord) error
+
 	// UpsertData生成问题向量并写入Qdrant。
 	UpsertData(ctx context.Context, list []*ChatRecord) error
 
@@ -99,7 +106,6 @@ func (data *chatRecordsData) UpsertData(
 		return nil
 	}
 
-	texts := make([]string, 0, len(list))
 	validRecords := make([]*ChatRecord, 0, len(list))
 
 	for _, record := range list {
@@ -110,31 +116,26 @@ func (data *chatRecordsData) UpsertData(
 		}
 
 		validRecords = append(validRecords, record)
-		texts = append(texts, record.Question)
 	}
 
 	if len(validRecords) == 0 {
 		return nil
 	}
 
-	vectors, err := data.embed(ctx, texts, "document")
-	if err != nil {
-		return fmt.Errorf("生成文档向量失败: %w", err)
-	}
-
-	if len(vectors) != len(validRecords) {
-		return fmt.Errorf(
-			"向量数量不匹配: records=%d vectors=%d",
-			len(validRecords),
-			len(vectors),
-		)
+	for _, record := range validRecords {
+		if len(record.Vector) == 0 {
+			if err := data.EmbedData(ctx, validRecords); err != nil {
+				return err
+			}
+			break
+		}
 	}
 
 	points := make([]qdrantPoint, 0, len(validRecords))
-	for index, record := range validRecords {
+	for _, record := range validRecords {
 		points = append(points, qdrantPoint{
 			ID:     record.ID,
-			Vector: vectors[index],
+			Vector: record.Vector,
 			Payload: map[string]string{
 				"question":        record.Question,
 				"embedding_model": data.config.Embedding.Model,
@@ -165,6 +166,38 @@ func (data *chatRecordsData) UpsertData(
 		return fmt.Errorf("写入Qdrant失败: %w", err)
 	}
 
+	return nil
+}
+
+func (data *chatRecordsData) EmbedData(
+	ctx context.Context,
+	list []*ChatRecord,
+) error {
+	texts := make([]string, 0, len(list))
+	validRecords := make([]*ChatRecord, 0, len(list))
+
+	for _, record := range list {
+		if record == nil || strings.TrimSpace(record.Question) == "" {
+			continue
+		}
+		validRecords = append(validRecords, record)
+		texts = append(texts, record.Question)
+	}
+	if len(validRecords) == 0 {
+		return nil
+	}
+
+	vectors, err := data.embed(ctx, texts, "document")
+	if err != nil {
+		return fmt.Errorf("生成文档向量失败: %w", err)
+	}
+	if len(vectors) != len(validRecords) {
+		return fmt.Errorf("向量数量不匹配: records=%d vectors=%d",
+			len(validRecords), len(vectors))
+	}
+	for index := range validRecords {
+		validRecords[index].Vector = vectors[index]
+	}
 	return nil
 }
 

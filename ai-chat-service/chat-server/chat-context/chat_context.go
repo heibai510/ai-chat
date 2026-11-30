@@ -18,5 +18,9 @@ type ContextCache interface {
 	GetAnswer(question string) (answer string, found bool, err error)
 	// SetAnswer以用户问题原文为key覆盖保存最新回答。
 	SetAnswer(question, answer string) error
+	// SetQuestionVector保存问题对应的原始float32小端字节。
+	SetQuestionVector(question string, vector []byte) error
+	// DeleteQuestionVector用于回答写入失败时回滚已经写入的向量。
+	DeleteQuestionVector(question string) error
 	Close()
 }

@@ -1,10 +1,16 @@
 package chat_context
 
-// servicePrefix隔离ai-chat产生的键，避免和KVStore中的其他业务键重名。
-const servicePrefix = "ai_chat_service_"
+const (
+	// answerKeyPrefix和vectorKeyPrefix把同一问题的回答与向量放在两个命名空间，
+	// 避免两条记录使用完全相同的物理key。
+	answerKeyPrefix = "qa:answer:"
+	vectorKeyPrefix = "qa:vector:"
+)
 
-// getCacheKey为Redis和KVStore生成完全相同的业务键。
-// 因此切换缓存后端时，上层聊天逻辑不需要改变键名规则。
-func getCacheKey(key string) string {
-	return servicePrefix + key
+func getAnswerKey(question string) string {
+	return answerKeyPrefix + question
+}
+
+func getVectorKey(question string) string {
+	return vectorKeyPrefix + question
 }

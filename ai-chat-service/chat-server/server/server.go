@@ -10,9 +10,11 @@ import (
 	"ai-chat-service/proto"
 	"ai-chat-service/services/tokenizer"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"time"
 
 	"github.com/golang/protobuf/jsonpb"
@@ -247,24 +249,53 @@ func (s *chatService) loadCachedAnswer(ctx context.Context, cache chat_context.C
 	return answer, true
 }
 
-// saveQuestionAnswerAndSemantic先保存“问题原文 -> 回答纯文本”，再建立问题向量索引。
+// saveQuestionAnswerAndSemantic依次保存向量、回答，最后更新Qdrant索引。
+// 回答key是完整记录的提交标志：回答写入失败时删除先前写入的向量。
 func (s *chatService) saveQuestionAnswerAndSemantic(pointID, question, answer string) {
 	cache := chat_context.NewContextCache()
 	defer cache.Close()
-	if err := cache.SetAnswer(question, answer); err != nil {
-		s.log.Error(fmt.Errorf("保存问题回答失败: %w", err))
-		return
-	}
 	if !s.config.SemanticSearch.Enabled {
+		if err := cache.SetAnswer(question, answer); err != nil {
+			s.log.Error(fmt.Errorf("保存问题回答失败: %w", err))
+		}
 		return
 	}
 	if pointID == "" {
 		pointID = uuid.New().String()
 	}
 	record := &vector_data.ChatRecord{ID: pointID, Question: question}
+	if err := s.vectorData.EmbedData(context.Background(), []*vector_data.ChatRecord{record}); err != nil {
+		s.log.Error(fmt.Errorf("生成问题向量失败: %w", err))
+		return
+	}
+	if len(record.Vector) == 0 {
+		s.log.Error(fmt.Errorf("生成问题向量失败: Embedding服务返回空向量"))
+		return
+	}
+	if err := cache.SetQuestionVector(question, encodeFloat32Vector(record.Vector)); err != nil {
+		s.log.Error(fmt.Errorf("保存问题向量失败: %w", err))
+		return
+	}
+	if err := cache.SetAnswer(question, answer); err != nil {
+		s.log.Error(fmt.Errorf("保存问题回答失败: %w", err))
+		if rollbackErr := cache.DeleteQuestionVector(question); rollbackErr != nil {
+			s.log.Error(fmt.Errorf("回滚问题向量失败: %w", rollbackErr))
+		}
+		return
+	}
 	if err := s.vectorData.UpsertData(context.Background(), []*vector_data.ChatRecord{record}); err != nil {
 		s.log.Error(fmt.Errorf("写入语义索引失败: %w", err))
 	}
+}
+
+// encodeFloat32Vector按固定小端序把float32数组编码为原始字节。
+// 不写入JSON、Base64或模型元数据，512维向量的结果固定为2048字节。
+func encodeFloat32Vector(vector []float32) []byte {
+	encoded := make([]byte, len(vector)*4)
+	for index, value := range vector {
+		binary.LittleEndian.PutUint32(encoded[index*4:], math.Float32bits(value))
+	}
+	return encoded
 }
 
 // estimateResponseTokens计算如果本次缓存请求改走大模型，预计会使用的输入和输出token。

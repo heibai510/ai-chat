@@ -125,6 +125,17 @@ func (p *Pool) Get(ctx context.Context, key string) (string, error) {
 
 // Set向KVStore发送SET命令，并确认服务端返回成功响应。
 func (p *Pool) Set(ctx context.Context, key, value string) error {
+	return p.setValue(ctx, key, value)
+}
+
+// SetBytes向KVStore写入原始字节。
+// Go字符串本身可以保存\x00等任意字节，因此这里不做Base64转换，
+// RESP编码仍然使用实际字节长度。
+func (p *Pool) SetBytes(ctx context.Context, key string, value []byte) error {
+	return p.setValue(ctx, key, string(value))
+}
+
+func (p *Pool) setValue(ctx context.Context, key, value string) error {
 	if err := validateKey(key); err != nil {
 		return err
 	}
@@ -138,6 +149,25 @@ func (p *Pool) Set(ctx context.Context, key, value string) error {
 	}
 	if response.kind != '+' || response.value != "OK" {
 		return fmt.Errorf("kvstore: SET returned unexpected response %q", response.value)
+	}
+	return nil
+}
+
+// Delete删除指定键。键本来就不存在时也视为成功，便于失败回滚重复执行。
+func (p *Pool) Delete(ctx context.Context, key string) error {
+	if err := validateKey(key); err != nil {
+		return err
+	}
+
+	response, err := p.execute(ctx, "DEL", key)
+	if errors.Is(err, ErrNil) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if response.kind != '+' || response.value != "OK" {
+		return fmt.Errorf("kvstore: DEL returned unexpected response %q", response.value)
 	}
 	return nil
 }
