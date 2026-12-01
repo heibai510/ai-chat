@@ -2,7 +2,6 @@ package server
 
 import (
 	chat_context "ai-chat-service/chat-server/chat-context"
-	"ai-chat-service/chat-server/data"
 	metrics_bus "ai-chat-service/chat-server/metrics-bus"
 	vector_data "ai-chat-service/chat-server/vector-data"
 	"ai-chat-service/pkg/config"
@@ -15,7 +14,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"time"
 
 	"github.com/golang/protobuf/jsonpb"
 	"github.com/google/uuid"
@@ -43,13 +41,12 @@ type chatService struct {
 	proto.UnimplementedChatServer
 	config     *config.Config
 	log        log.ILogger
-	data       data.IChatRecordsData
 	vectorData vector_data.IChatRecordsData
 	busMetrics *metrics_bus.BusMetrics
 }
 
-func NewChatService(data data.IChatRecordsData, vectorData vector_data.IChatRecordsData, config *config.Config, log log.ILogger, busMetrics *metrics_bus.BusMetrics) proto.ChatServer {
-	return &chatService{config: config, log: log, data: data, vectorData: vectorData, busMetrics: busMetrics}
+func NewChatService(vectorData vector_data.IChatRecordsData, config *config.Config, log log.ILogger, busMetrics *metrics_bus.BusMetrics) proto.ChatServer {
+	return &chatService{config: config, log: log, vectorData: vectorData, busMetrics: busMetrics}
 }
 
 func (s *chatService) ChatCompletion(ctx context.Context, in *proto.ChatCompletionRequest) (*proto.ChatCompletionResponse, error) {
@@ -69,7 +66,7 @@ func (s *chatService) ChatCompletion(ctx context.Context, in *proto.ChatCompleti
 	}
 
 	client := app.getOpenaiClient()
-	req, tokens, currTokens, _, err := app.buildChatCompletionRequest(in, false)
+	req, _, _, _, err := app.buildChatCompletionRequest(in, false)
 	if err != nil {
 		s.log.Error(err)
 		return nil, err
@@ -92,22 +89,7 @@ func (s *chatService) ChatCompletion(ctx context.Context, in *proto.ChatCompleti
 	}
 
 	answer := resp.Choices[0].Message.Content
-	go s.saveQuestionAnswerAndSemantic(in.Id, in.Message, answer)
-	go func() {
-		keywords := app.keywords(in)
-		records := &data.ChatRecord{
-			UserMsg:         in.Message,
-			UserMsgTokens:   currTokens,
-			UserMsgKeywords: keywords,
-			AIMsg:           answer,
-			AIMsgTokens:     resp.Usage.CompletionTokens,
-			ReqTokens:       tokens,
-			CreateAt:        time.Now().Unix(),
-		}
-		if err := s.data.Add(records); err != nil {
-			s.log.Error(err)
-		}
-	}()
+	go s.saveQuestionAnswerAndSemantic(in.Message, answer)
 	return res, nil
 }
 
@@ -138,7 +120,7 @@ func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stre
 	}
 
 	client := app.getOpenaiClient()
-	req, tokens, currTokens, _, err := app.buildChatCompletionRequest(in, true)
+	req, tokens, _, _, err := app.buildChatCompletionRequest(in, true)
 	if err != nil {
 		s.busMetrics.ErrQuestionsTotalCounter.Inc()
 		return err
@@ -202,25 +184,13 @@ func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stre
 		return err
 	}
 
-	go s.saveQuestionAnswerAndSemantic(in.Id, in.Message, completionContent)
+	go s.saveQuestionAnswerAndSemantic(in.Message, completionContent)
 	go func() {
 		keywords := app.keywords(in)
 		if len(keywords) > 0 {
 			s.busMetrics.KeywordsQuestionsTotalCounter.Inc()
 		}
 		s.busMetrics.QuestionsTotalCounter.Inc()
-		records := &data.ChatRecord{
-			UserMsg:         in.Message,
-			UserMsgTokens:   currTokens,
-			UserMsgKeywords: keywords,
-			AIMsg:           completionContent,
-			AIMsgTokens:     resultTokens,
-			ReqTokens:       tokens,
-			CreateAt:        time.Now().Unix(),
-		}
-		if err := s.data.Add(records); err != nil {
-			s.log.Error(err)
-		}
 	}()
 	return nil
 }
@@ -255,7 +225,7 @@ func (s *chatService) loadCachedAnswer(ctx context.Context, cache chat_context.C
 
 // saveQuestionAnswerAndSemantic先写回答、再写向量。
 // 向量是可检索标志，因此从库不会先搜索到一个尚未同步回答的问题。
-func (s *chatService) saveQuestionAnswerAndSemantic(pointID, question, answer string) {
+func (s *chatService) saveQuestionAnswerAndSemantic(question, answer string) {
 	cache := chat_context.NewWriteContextCache()
 	defer cache.Close()
 	if !s.config.SemanticSearch.Enabled {
@@ -264,10 +234,7 @@ func (s *chatService) saveQuestionAnswerAndSemantic(pointID, question, answer st
 		}
 		return
 	}
-	if pointID == "" {
-		pointID = uuid.New().String()
-	}
-	record := &vector_data.ChatRecord{ID: pointID, Question: question}
+	record := &vector_data.ChatRecord{Question: question}
 	if err := s.vectorData.EmbedData(context.Background(), []*vector_data.ChatRecord{record}); err != nil {
 		s.log.Error(fmt.Errorf("生成问题向量失败: %w", err))
 		return
@@ -284,9 +251,6 @@ func (s *chatService) saveQuestionAnswerAndSemantic(pointID, question, answer st
 		// 允许留下不可搜索的孤立回答；不能先暴露一个没有回答的向量。
 		s.log.Error(fmt.Errorf("保存问题向量失败: %w", err))
 		return
-	}
-	if err := s.vectorData.UpsertData(context.Background(), []*vector_data.ChatRecord{record}); err != nil {
-		s.log.Error(fmt.Errorf("写入语义索引失败: %w", err))
 	}
 }
 

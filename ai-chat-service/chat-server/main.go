@@ -2,14 +2,12 @@ package main
 
 import (
 	chat_context "ai-chat-service/chat-server/chat-context"
-	"ai-chat-service/chat-server/data"
 	metrics_app "ai-chat-service/chat-server/metrics-app"
 	metrics_bus "ai-chat-service/chat-server/metrics-bus"
 	"ai-chat-service/chat-server/server"
 	vector_data "ai-chat-service/chat-server/vector-data"
 	"ai-chat-service/interceptor"
 	"ai-chat-service/pkg/config"
-	"ai-chat-service/pkg/db/mysql"
 	"ai-chat-service/pkg/log"
 	"ai-chat-service/proto"
 	"flag"
@@ -51,14 +49,10 @@ func main() {
 	logger.SetOutput(log.GetRotateWriter(cnf.Log.LogPath))
 	logger.SetPrintCaller(true)
 
-	// 初始化Mysql
-	mysql.InitMysql(cnf)
 	// 根据配置初始化 Redis 或 KVStore 上下文缓存。
 	if err := chat_context.InitContextCache(cnf); err != nil {
 		log.Fatal(err)
 	}
-
-	recordsData := data.NewChatRecordsData(mysql.GetDB())
 
 	lis, err := net.Listen("tcp", fmt.Sprintf("%s:%d", cnf.Server.IP, cnf.Server.Port))
 	if err != nil {
@@ -67,7 +61,6 @@ func main() {
 	s := grpc.NewServer(grpc.UnaryInterceptor(interceptor.UnaryAuthInterceptor), grpc.StreamInterceptor(metrics_app.NewStreamMiddleware(registry).WrapHandler()))
 
 	service := server.NewChatService(
-		recordsData,
 		vector_data.NewChatRecordsData(cnf, chat_context.GetReadKVStorePool()),
 		cnf,
 		logger,

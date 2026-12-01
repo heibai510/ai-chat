@@ -26,14 +26,6 @@ type Config struct {
 		FrequencyPenalty  float32 `mapstructure:"frequency_penalty"`
 		BotDesc           string  `mapstructure:"bot_desc"`
 		MinResponseTokens int     `mapstructure:"min_response_tokens"`
-		ContextTTL        int     `mapstructure:"context_ttl"`
-		ContextLen        int     `mapstructure:"context_len"`
-	}
-	Mysql struct {
-		DSN         string
-		MaxLifeTime int
-		MaxOpenConn int
-		MaxIdleConn int
 	}
 	Redis struct {
 		Host string
@@ -72,16 +64,6 @@ type Config struct {
 			Address string
 		}
 	}
-	VectorDB struct {
-		Url                string
-		Username           string
-		Pwd                string
-		Database           string
-		Timeout            int
-		MaxIdleConnPerHost int
-		ReadConsistency    string
-		IdleConnTimeout    int
-	}
 	// Embedding配置文本向量生成服务。
 	Embedding struct {
 		URL       string `mapstructure:"url"`
@@ -89,17 +71,10 @@ type Config struct {
 		Dimension int    `mapstructure:"dimension"`
 		TimeoutMs int    `mapstructure:"timeout_ms"`
 	}
-	// SemanticSearch配置Qdrant全局语义检索。
+	// SemanticSearch配置KVStore从库上的HNSW语义检索。
 	SemanticSearch struct {
-		Enabled           bool    `mapstructure:"enabled"`
-		Backend           string  `mapstructure:"backend"`       // qdrant或kvstore。
-		ShadowQdrant      bool    `mapstructure:"shadow_qdrant"` // KVStore主查时是否旁路对比Qdrant。
-		QdrantURL         string  `mapstructure:"qdrant_url"`
-		Collection        string  `mapstructure:"collection"`
-		TopK              int     `mapstructure:"top_k"`
-		ScoreThreshold    float32 `mapstructure:"score_threshold"`
-		TimeoutMs         int     `mapstructure:"timeout_ms"`
-		MaxReferenceChars int     `mapstructure:"max_reference_chars"`
+		Enabled        bool    `mapstructure:"enabled"`
+		ScoreThreshold float32 `mapstructure:"score_threshold"`
 	} `mapstructure:"semantic_search"`
 }
 

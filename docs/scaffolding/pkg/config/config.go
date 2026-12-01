@@ -13,12 +13,6 @@ type Config struct {
 		Home       string
 		RootDomain string
 	}
-	Mysql struct {
-		DSN         string
-		MaxLifeTime int
-		MaxOpenConn int
-		MaxIdleConn int
-	}
 	Redis struct {
 		Host string
 		Port int

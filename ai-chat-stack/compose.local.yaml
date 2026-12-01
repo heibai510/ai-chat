@@ -1,24 +1,6 @@
 name: ai-chat-local
 
 services:
-  qdrant:
-    image: qdrant/qdrant:latest
-    container_name: ai-chat-qdrant
-    ports:
-      - "6333:6333"
-      - "6334:6334"
-    volumes:
-      - ai-chat-qdrant-data:/qdrant/storage
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - "bash -c ': >/dev/tcp/127.0.0.1/6333'"
-      interval: 10s
-      timeout: 3s
-      retries: 12
-      start_period: 10s
-    restart: unless-stopped
-
   embedding-service:
     image: ai-chat/embedding-service:local
     build:
@@ -88,32 +70,6 @@ services:
     init: true
     restart: unless-stopped
 
-  mock-openai-api:
-    image: ai-chat/mock-openai-api:local
-    build:
-      context: ../mock-openai-api
-      dockerfile: Dockerfile
-      network: host
-    network_mode: host
-    volumes:
-      - ../mock-openai-api/dev.config.yaml:/app/config.yaml:ro
-    init: true
-    restart: unless-stopped
-
-  openai-api-proxy:
-    image: ai-chat/openai-api-proxy:local
-    build:
-      context: ../openai-api-proxy
-      dockerfile: Dockerfile
-      network: host
-    network_mode: host
-    volumes:
-      - ../openai-api-proxy/dev.config.yaml:/app/config.yaml:ro
-    depends_on:
-      - mock-openai-api
-    init: true
-    restart: unless-stopped
-
   chat-service:
     environment:
       HTTP_PROXY: "http://192.168.189.1:7897"
@@ -128,8 +84,6 @@ services:
     volumes:
       - ../ai-chat-service/dev.local.yaml:/app/config.yaml:ro
     depends_on:
-      qdrant:
-        condition: service_healthy
       embedding-service:
         condition: service_healthy
       tokenizer:
@@ -137,8 +91,6 @@ services:
       sensitive-filter:
         condition: service_started
       keywords-filter:
-        condition: service_started
-      openai-api-proxy:
         condition: service_started
     init: true
     restart: unless-stopped
@@ -156,8 +108,3 @@ services:
       - chat-service
     init: true
     restart: unless-stopped
-
-volumes:
-  ai-chat-qdrant-data:
-    external: true
-    name: ai-chat-qdrant-data

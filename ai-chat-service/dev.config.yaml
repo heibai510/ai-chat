@@ -32,10 +32,6 @@ chat:
   bot_desc: "你是一个AI助手，我需要你模拟一名资深的软件工程师来回答我的问题"
   # 单次请求，保留的响应tokens数量
   min_response_tokens: 2048
-  # 上下文缓存时长，单位s
-  context_ttl: 1800
-  # 上下文消息条数
-  context_len: 4
 redis:
   host: "127.0.0.1"
   port: 6379
@@ -51,11 +47,6 @@ kvstore:
   read_timeout_ms: 1000
   write_timeout_ms: 1000
   pool_wait_timeout_ms: 500
-mysql:
-  dsn: "root:123456@tcp(192.168.239.161:3306)/ai_chat?collation=utf8mb4_unicode_ci&charset=utf8mb4"
-  maxLifeTime: 3600
-  maxOpenConn: 10
-  maxIdleConn: 10
 dependOn:
   sensitive:
     address: "localhost:50053"
@@ -65,19 +56,3 @@ dependOn:
     accessToken: "ang1chubdev1ozhome256487d22sapguuv1ozhom"
   tokenizer:
     address: "http://127.0.0.1:3002"
-vectorDB:
-  # 访问地址
-  url: "http://lb-4u4r1fk4-1ys6gv3rpmdan420.clb.ap-guangzhou.tencentclb.com:60000"
-  # 用户名
-  username: "root"
-  # 密码
-  pwd: "YaUfVueWZJ20e4ghyLlBT8Dou5OapwpFTUq50oft"
-  database: "ai-chat"
-  # 请求超时时长s
-  timeout: 5
-  # 最大空闲连接数
-  maxIdleConnPerHost: 2
-  # 读一致性： strongConsistency(强一致性)，eventualConsistency(最终一致性)
-  readConsistency: "eventualConsistency"
-  # 空闲连接超时时长s
-  idleConnTimeout: 60
