@@ -123,6 +123,45 @@ func (p *Pool) Get(ctx context.Context, key string) (string, error) {
 	return response.value, nil
 }
 
+// VectorSearch向从库发送VSEARCH，只返回相似度最高的一条历史问题。
+// 服务端bulk payload格式为“score<TAB>question”，阈值仍由AI-chat判断。
+func (p *Pool) VectorSearch(
+	ctx context.Context,
+	vector []byte,
+) (question string, score float32, found bool, err error) {
+	if len(vector) == 0 || len(vector) > maxValueBytes {
+		return "", 0, false, fmt.Errorf(
+			"kvstore: invalid query vector bytes %d", len(vector),
+		)
+	}
+	response, err := p.execute(ctx, "VSEARCH", string(vector))
+	if errors.Is(err, ErrNil) {
+		return "", 0, false, nil
+	}
+	if err != nil {
+		return "", 0, false, err
+	}
+	if response.kind != '$' {
+		return "", 0, false, fmt.Errorf(
+			"kvstore: VSEARCH returned unexpected RESP type %q",
+			response.kind,
+		)
+	}
+	separator := strings.IndexByte(response.value, '\t')
+	if separator <= 0 || separator == len(response.value)-1 {
+		return "", 0, false, errors.New(
+			"kvstore: malformed VSEARCH response",
+		)
+	}
+	parsedScore, err := strconv.ParseFloat(response.value[:separator], 32)
+	if err != nil {
+		return "", 0, false, fmt.Errorf(
+			"kvstore: invalid VSEARCH score: %w", err,
+		)
+	}
+	return response.value[separator+1:], float32(parsedScore), true, nil
+}
+
 // Set向KVStore发送SET命令，并确认服务端返回成功响应。
 func (p *Pool) Set(ctx context.Context, key, value string) error {
 	return p.setValue(ctx, key, value)

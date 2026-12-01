@@ -3,15 +3,19 @@ package vector_data
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
+	stdlog "log"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
 	"ai-chat-service/pkg/config"
+	kvstoredb "ai-chat-service/pkg/db/kvstore"
 )
 
 // ChatRecord既用于写入Qdrant，也用于返回语义检索结果。
@@ -42,8 +46,9 @@ type IChatRecordsData interface {
 }
 
 type chatRecordsData struct {
-	config *config.Config
-	client *http.Client
+	config      *config.Config
+	client      *http.Client
+	kvstorePool *kvstoredb.Pool
 }
 
 type embeddingRequest struct {
@@ -87,9 +92,10 @@ type qdrantQueryResponse struct {
 	} `json:"result"`
 }
 
-func NewChatRecordsData(cnf *config.Config) IChatRecordsData {
+func NewChatRecordsData(cnf *config.Config, kvstorePool *kvstoredb.Pool) IChatRecordsData {
 	return &chatRecordsData{
-		config: cnf,
+		config:      cnf,
+		kvstorePool: kvstorePool,
 		client: &http.Client{
 			// 具体阶段仍使用配置中的context超时。
 			// 这里作为最终保护，防止连接永久挂起。
@@ -103,6 +109,11 @@ func (data *chatRecordsData) UpsertData(
 	list []*ChatRecord,
 ) error {
 	if !data.config.SemanticSearch.Enabled || len(list) == 0 {
+		return nil
+	}
+	backend := strings.ToLower(strings.TrimSpace(data.config.SemanticSearch.Backend))
+	if backend == "kvstore" && !data.config.SemanticSearch.ShadowQdrant {
+		// 向量已经通过SET qa:vector:*写入KVStore，无需再次写远端索引。
 		return nil
 	}
 
@@ -219,16 +230,66 @@ func (data *chatRecordsData) QueryData(
 		return nil, fmt.Errorf("Embedding服务没有返回查询向量")
 	}
 
+	backend := strings.ToLower(strings.TrimSpace(data.config.SemanticSearch.Backend))
+	if backend == "" {
+		backend = "qdrant"
+	}
+	if backend == "kvstore" {
+		if data.kvstorePool == nil {
+			return nil, fmt.Errorf("KVStore语义检索未初始化从库连接池")
+		}
+		questionMatch, score, found, searchErr := data.kvstorePool.VectorSearch(
+			ctx,
+			encodeFloat32Vector(vectors[0]),
+		)
+		if searchErr != nil {
+			return nil, fmt.Errorf("查询KVStore向量索引失败: %w", searchErr)
+		}
+		records := make([]*ChatRecord, 0, 1)
+		if found {
+			records = append(records, &ChatRecord{
+				Question: questionMatch,
+				Score:    score,
+			})
+		}
+		if data.config.SemanticSearch.ShadowQdrant {
+			shadow, shadowErr := data.queryQdrant(ctx, vectors[0])
+			if shadowErr != nil {
+				stdlog.Printf("[SEMANTIC-SHADOW] Qdrant查询失败: %v", shadowErr)
+			} else {
+				var kvQuestion, qdrantQuestion string
+				var kvScore, qdrantScore float32
+				if len(records) != 0 {
+					kvQuestion, kvScore = records[0].Question, records[0].Score
+				}
+				if len(shadow) != 0 {
+					qdrantQuestion, qdrantScore = shadow[0].Question, shadow[0].Score
+				}
+				stdlog.Printf(
+					"[SEMANTIC-SHADOW] kvstore_question=%q kvstore_score=%.6f qdrant_question=%q qdrant_score=%.6f same=%t",
+					kvQuestion, kvScore, qdrantQuestion, qdrantScore,
+					kvQuestion != "" && kvQuestion == qdrantQuestion,
+				)
+			}
+		}
+		return records, nil
+	}
+	return data.queryQdrant(ctx, vectors[0])
+}
+
+func (data *chatRecordsData) queryQdrant(
+	ctx context.Context,
+	queryVector []float32,
+) ([]*ChatRecord, error) {
 	topK := data.config.SemanticSearch.TopK
 	if topK <= 0 {
 		topK = 3
 	}
 
 	requestBody := qdrantQueryRequest{
-		Query:          vectors[0],
-		Limit:          topK,
-		WithPayload:    true,
-		ScoreThreshold: data.config.SemanticSearch.ScoreThreshold,
+		Query:       queryVector,
+		Limit:       topK,
+		WithPayload: true,
 	}
 
 	requestURL := fmt.Sprintf(
@@ -267,6 +328,14 @@ func (data *chatRecordsData) QueryData(
 	}
 
 	return records, nil
+}
+
+func encodeFloat32Vector(vector []float32) []byte {
+	encoded := make([]byte, len(vector)*4)
+	for index, value := range vector {
+		binary.LittleEndian.PutUint32(encoded[index*4:], math.Float32bits(value))
+	}
+	return encoded
 }
 
 func (data *chatRecordsData) embed(

@@ -68,7 +68,7 @@ func main() {
 
 	service := server.NewChatService(
 		recordsData,
-		vector_data.NewChatRecordsData(cnf),
+		vector_data.NewChatRecordsData(cnf, chat_context.GetReadKVStorePool()),
 		cnf,
 		logger,
 		busMetrics,

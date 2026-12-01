@@ -23,10 +23,10 @@ import (
 )
 
 const (
-	cacheHitScoreThreshold float32 = 0.7
-	responseObjectCache            = "chat.completion.cache"
-	responseObjectSystem           = "chat.completion.system"
-	responseObjectUsage            = "chat.completion.usage"
+	defaultCacheHitScoreThreshold float32 = 0.7
+	responseObjectCache                   = "chat.completion.cache"
+	responseObjectSystem                  = "chat.completion.system"
+	responseObjectUsage                   = "chat.completion.usage"
 )
 
 // streamTokenUsage通过一个独立控制帧把本次请求的token统计传给后端。
@@ -53,7 +53,7 @@ func NewChatService(data data.IChatRecordsData, vectorData vector_data.IChatReco
 }
 
 func (s *chatService) ChatCompletion(ctx context.Context, in *proto.ChatCompletionRequest) (*proto.ChatCompletionResponse, error) {
-	answerCache := chat_context.NewContextCache()
+	answerCache := chat_context.NewReadContextCache()
 	defer answerCache.Close()
 	app := s.newApp(in)
 	ok, msg, err := app.sensitive(in)
@@ -112,7 +112,7 @@ func (s *chatService) ChatCompletion(ctx context.Context, in *proto.ChatCompleti
 }
 
 func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stream proto.Chat_ChatCompletionStreamServer) error {
-	answerCache := chat_context.NewContextCache()
+	answerCache := chat_context.NewReadContextCache()
 	defer answerCache.Close()
 	app := s.newApp(in)
 	ok, msg, err := app.sensitive(in)
@@ -225,8 +225,12 @@ func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stre
 	return nil
 }
 
-// loadCachedAnswer先通过Qdrant定位相似问题，只有最高分严格大于0.7时才查KVStore。
+// loadCachedAnswer先通过配置的向量后端定位相似问题，超过0.7时从从库读取回答。
 func (s *chatService) loadCachedAnswer(ctx context.Context, cache chat_context.ContextCache, question string) (string, bool) {
+	threshold := s.config.SemanticSearch.ScoreThreshold
+	if threshold <= 0 {
+		threshold = defaultCacheHitScoreThreshold
+	}
 	if !s.config.SemanticSearch.Enabled {
 		return "", false
 	}
@@ -235,7 +239,7 @@ func (s *chatService) loadCachedAnswer(ctx context.Context, cache chat_context.C
 		s.log.Error(fmt.Errorf("语义缓存查询失败: %w", err))
 		return "", false
 	}
-	if len(matches) == 0 || matches[0] == nil || matches[0].Score <= cacheHitScoreThreshold {
+	if len(matches) == 0 || matches[0] == nil || matches[0].Score <= threshold {
 		return "", false
 	}
 	answer, found, err := cache.GetAnswer(matches[0].Question)
@@ -249,10 +253,10 @@ func (s *chatService) loadCachedAnswer(ctx context.Context, cache chat_context.C
 	return answer, true
 }
 
-// saveQuestionAnswerAndSemantic依次保存向量、回答，最后更新Qdrant索引。
-// 回答key是完整记录的提交标志：回答写入失败时删除先前写入的向量。
+// saveQuestionAnswerAndSemantic先写回答、再写向量。
+// 向量是可检索标志，因此从库不会先搜索到一个尚未同步回答的问题。
 func (s *chatService) saveQuestionAnswerAndSemantic(pointID, question, answer string) {
-	cache := chat_context.NewContextCache()
+	cache := chat_context.NewWriteContextCache()
 	defer cache.Close()
 	if !s.config.SemanticSearch.Enabled {
 		if err := cache.SetAnswer(question, answer); err != nil {
@@ -272,15 +276,13 @@ func (s *chatService) saveQuestionAnswerAndSemantic(pointID, question, answer st
 		s.log.Error(fmt.Errorf("生成问题向量失败: Embedding服务返回空向量"))
 		return
 	}
-	if err := cache.SetQuestionVector(question, encodeFloat32Vector(record.Vector)); err != nil {
-		s.log.Error(fmt.Errorf("保存问题向量失败: %w", err))
-		return
-	}
 	if err := cache.SetAnswer(question, answer); err != nil {
 		s.log.Error(fmt.Errorf("保存问题回答失败: %w", err))
-		if rollbackErr := cache.DeleteQuestionVector(question); rollbackErr != nil {
-			s.log.Error(fmt.Errorf("回滚问题向量失败: %w", rollbackErr))
-		}
+		return
+	}
+	if err := cache.SetQuestionVector(question, encodeFloat32Vector(record.Vector)); err != nil {
+		// 允许留下不可搜索的孤立回答；不能先暴露一个没有回答的向量。
+		s.log.Error(fmt.Errorf("保存问题向量失败: %w", err))
 		return
 	}
 	if err := s.vectorData.UpsertData(context.Background(), []*vector_data.ChatRecord{record}); err != nil {

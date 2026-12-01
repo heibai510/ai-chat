@@ -47,8 +47,12 @@ type Config struct {
 	}
 	// KVStore保存连接地址、连接池大小和各阶段超时时间。
 	KVStore struct {
-		Host              string // KVStore监听地址。
-		Port              int    // KVStore监听端口。
+		Host              string // 旧版单节点地址，作为读写地址的兼容回退。
+		Port              int    // 旧版单节点端口。
+		WriteHost         string `mapstructure:"write_host"` // 主库地址，只发送SET/DEL。
+		WritePort         int    `mapstructure:"write_port"`
+		ReadHost          string `mapstructure:"read_host"` // 从库地址，发送GET/VSEARCH。
+		ReadPort          int    `mapstructure:"read_port"`
 		PoolSize          int    `mapstructure:"pool_size"`            // 进程内最多保留的TCP连接数。
 		DialTimeoutMs     int    `mapstructure:"dial_timeout_ms"`      // 新建TCP连接的超时时间，单位为毫秒。
 		ReadTimeoutMs     int    `mapstructure:"read_timeout_ms"`      // 等待KVStore响应的超时时间，单位为毫秒。
@@ -88,6 +92,8 @@ type Config struct {
 	// SemanticSearch配置Qdrant全局语义检索。
 	SemanticSearch struct {
 		Enabled           bool    `mapstructure:"enabled"`
+		Backend           string  `mapstructure:"backend"`       // qdrant或kvstore。
+		ShadowQdrant      bool    `mapstructure:"shadow_qdrant"` // KVStore主查时是否旁路对比Qdrant。
 		QdrantURL         string  `mapstructure:"qdrant_url"`
 		Collection        string  `mapstructure:"collection"`
 		TopK              int     `mapstructure:"top_k"`
