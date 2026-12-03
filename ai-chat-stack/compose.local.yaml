@@ -2,15 +2,15 @@ name: ai-chat-local
 
 services:
   embedding-service:
-    image: ai-chat/embedding-service:local
+    image: ai-chat/embedding-service:local  #镜像名称
     build:
       context: ../embedding-service
       dockerfile: Dockerfile
       network: host
-    network_mode: host
-    environment:
-      EMBEDDING_MODEL_PATH: /models/bge-small-zh-v1.5
-      EMBEDDING_CPU_THREADS: "2"
+    network_mode: host    #表示容器直接使用Linux虚拟机的网络命名空间，所以Embedding服务在容器中监听0.0.0.0:8000
+    environment:      #环境变量
+      EMBEDDING_MODEL_PATH: /models/bge-small-zh-v1.5    #容器内模型目录
+      EMBEDDING_CPU_THREADS: "2"                         #模型推理最多使用2个CPU线程
     volumes:
       - ../models/bge-small-zh-v1.5:/models/bge-small-zh-v1.5:ro
     healthcheck:
@@ -102,7 +102,7 @@ services:
       dockerfile: Dockerfile
       network: host
     network_mode: host
-    volumes:
+    volumes:    #backend配置文件
       - ../ai-chat-backend/dev.config.yaml:/app/config.yaml:ro
     depends_on:
       - chat-service

@@ -27,7 +27,7 @@ export function fetchChatAPIProcess<T = any>(
     signal?: GenericAbortSignal
     onDownloadProgress?: (progressEvent: AxiosProgressEvent) => void },
 ) {
-  const settingStore = useSettingStore()
+  const settingStore = useSettingStore()    //获取全局设置，把systemMessage系统人设塞进请求发给后端
 
   return post<T>({
     url: '/chat-process',

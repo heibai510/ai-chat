@@ -1,13 +1,13 @@
 package server
 
 import (
-	chat_context "ai-chat-service/chat-server/chat-context"
-	metrics_bus "ai-chat-service/chat-server/metrics-bus"
-	vector_data "ai-chat-service/chat-server/vector-data"
-	"ai-chat-service/pkg/config"
-	"ai-chat-service/pkg/log"
-	"ai-chat-service/proto"
-	"ai-chat-service/services/tokenizer"
+	chat_context "ai-chat-service/chat-server/chat-context"   //读写kvstore中的回答和向量
+	metrics_bus "ai-chat-service/chat-server/metrics-bus"	//记录问题数，错误数，敏感问题数等指标
+	vector_data "ai-chat-service/chat-server/vector-data"	//调用Embedding、执行KVStore的`VSEARCH`
+	"ai-chat-service/pkg/config"		//项目配置
+	"ai-chat-service/pkg/log"		//日志
+	"ai-chat-service/proto"			//gRPC请求和响应类型
+	"ai-chat-service/services/tokenizer"	//统计token数
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -53,19 +53,20 @@ func (s *chatService) ChatCompletion(ctx context.Context, in *proto.ChatCompleti
 	answerCache := chat_context.NewReadContextCache()
 	defer answerCache.Close()
 	app := s.newApp(in)
-	ok, msg, err := app.sensitive(in)
+	ok, msg, err := app.sensitive(in)	//敏感词检测
 	if err != nil {
 		s.log.Error(err)
 		return nil, err
 	}
-	if !ok {
+	if !ok {	//如果命中敏感词，返回系统回答
 		return app.buildChatCompletionResponse(msg, responseObjectSystem), nil
 	}
+	//查询语义缓存
 	if answer, hit := s.loadCachedAnswer(ctx, answerCache, in.Message); hit {
 		return app.buildChatCompletionResponse(answer, responseObjectCache), nil
 	}
 
-	client := app.getOpenaiClient()
+	client := app.getOpenaiClient()		//调用大模型
 	req, _, _, _, err := app.buildChatCompletionRequest(in, false)
 	if err != nil {
 		s.log.Error(err)
@@ -80,24 +81,24 @@ func (s *chatService) ChatCompletion(ctx context.Context, in *proto.ChatCompleti
 		return nil, fmt.Errorf("大模型没有返回回答")
 	}
 	res := &proto.ChatCompletionResponse{}
-	bytes, err := json.Marshal(resp)
+	bytes, err := json.Marshal(resp)	//OpenAI结构转Protobuf结构
 	if err != nil {
 		return nil, err
 	}
 	if err = jsonpb.UnmarshalString(string(bytes), res); err != nil {
 		return nil, err
 	}
-
+	//异步保存回答和向量
 	answer := resp.Choices[0].Message.Content
 	go s.saveQuestionAnswerAndSemantic(in.Message, answer)
 	return res, nil
 }
-
+//网页聊天真正使用的核心接口
 func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stream proto.Chat_ChatCompletionStreamServer) error {
-	answerCache := chat_context.NewReadContextCache()
+	answerCache := chat_context.NewReadContextCache()	//创建读缓存和请求环境
 	defer answerCache.Close()
 	app := s.newApp(in)
-	ok, msg, err := app.sensitive(in)
+	ok, msg, err := app.sensitive(in)	//敏感词检测
 	if err != nil {
 		s.busMetrics.ErrQuestionsTotalCounter.Inc()
 		return err
@@ -106,6 +107,7 @@ func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stre
 		s.busMetrics.SensitiveQuestionsTotalCounter.Inc()
 		return app.sendTextStream(stream, uuid.New().String(), msg, responseObjectSystem, streamTokenUsage{Source: "system"})
 	}
+	//缓存命中分支
 	if answer, hit := s.loadCachedAnswer(stream.Context(), answerCache, in.Message); hit {
 		usage := streamTokenUsage{Source: "cache"}
 		promptTokens, completionTokens, tokenErr := app.estimateResponseTokens(in, answer)
@@ -118,20 +120,21 @@ func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stre
 		}
 		return app.sendTextStream(stream, uuid.New().String(), answer, responseObjectCache, usage)
 	}
-
+	//缓存未命中:构造大模型请求
 	client := app.getOpenaiClient()
 	req, tokens, _, _, err := app.buildChatCompletionRequest(in, true)
 	if err != nil {
 		s.busMetrics.ErrQuestionsTotalCounter.Inc()
 		return err
 	}
+	//建立deepseek流式请求
 	chatStream, err := client.CreateChatCompletionStream(stream.Context(), req)
 	if err != nil {
 		s.busMetrics.ErrQuestionsTotalCounter.Inc()
 		return err
 	}
 	defer chatStream.Close()
-
+	//读取deepseek流并转发
 	completionContent := ""
 	resultID := ""
 	for {
@@ -142,14 +145,14 @@ func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stre
 		if err == io.EOF {
 			break
 		}
-		if resultID == "" {
+		if resultID == "" {		//保存回答ID
 			resultID = resp.ID
 		}
-		if len(resp.Choices) == 0 {
+		if len(resp.Choices) == 0 {	//忽略没有choices的响应
 			continue
 		}
 		completionContent += resp.Choices[0].Delta.Content
-		res := &proto.ChatCompletionStreamResponse{}
+		res := &proto.ChatCompletionStreamResponse{}	//OpenAI响应转Protobuf
 		bytes, err := json.Marshal(resp)
 		if err != nil {
 			return err
@@ -161,13 +164,14 @@ func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stre
 			return err
 		}
 	}
-
+	//计算大模型实际Token消耗
 	resultMessage := openai.ChatCompletionMessage{Role: openai.ChatMessageRoleAssistant, Content: completionContent}
-	model := s.config.Chat.Model
+	model := s.config.Chat.Model 	//确定模型
 	if in.ChatParam != nil && in.ChatParam.Model != "" {
 		model = in.ChatParam.Model
 	}
-	resultTokens, err := tokenizer.GetTokens(&resultMessage, model)
+	//计算回答token
+	resultTokens, err := tokenizer.GetTokens(&resultMessage, model) 
 	if err != nil {
 		s.busMetrics.ErrQuestionsTotalCounter.Inc()
 		return err
@@ -175,7 +179,7 @@ func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stre
 	if resultID == "" {
 		resultID = uuid.New().String()
 	}
-	if err := app.sendTokenUsage(stream, resultID, streamTokenUsage{
+	if err := app.sendTokenUsage(stream, resultID, streamTokenUsage{   	//发送token统计控制帧
 		Source:           "llm",
 		PromptTokens:     tokens,
 		CompletionTokens: resultTokens,
@@ -183,7 +187,7 @@ func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stre
 	}); err != nil {
 		return err
 	}
-
+	//回答完成后的两个后台任务  1.保存回答和向量   2.关键词统计
 	go s.saveQuestionAnswerAndSemantic(in.Message, completionContent)
 	go func() {
 		keywords := app.keywords(in)
@@ -195,7 +199,7 @@ func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stre
 	return nil
 }
 
-// loadCachedAnswer先通过配置的向量后端定位相似问题，超过0.7时从从库读取回答。
+//向量后端查找相似问题，超过0.7时从从库读取回答。
 func (s *chatService) loadCachedAnswer(ctx context.Context, cache chat_context.ContextCache, question string) (string, bool) {
 	threshold := s.config.SemanticSearch.ScoreThreshold
 	if threshold <= 0 {
@@ -223,8 +227,7 @@ func (s *chatService) loadCachedAnswer(ctx context.Context, cache chat_context.C
 	return answer, true
 }
 
-// saveQuestionAnswerAndSemantic先写回答、再写向量。
-// 向量是可检索标志，因此从库不会先搜索到一个尚未同步回答的问题。
+// 保存问题、回答和向量
 func (s *chatService) saveQuestionAnswerAndSemantic(question, answer string) {
 	cache := chat_context.NewWriteContextCache()
 	defer cache.Close()
@@ -243,19 +246,18 @@ func (s *chatService) saveQuestionAnswerAndSemantic(question, answer string) {
 		s.log.Error(fmt.Errorf("生成问题向量失败: Embedding服务返回空向量"))
 		return
 	}
-	if err := cache.SetAnswer(question, answer); err != nil {
+	if err := cache.SetAnswer(question, answer); err != nil {	//先写回答
 		s.log.Error(fmt.Errorf("保存问题回答失败: %w", err))
 		return
 	}
-	if err := cache.SetQuestionVector(question, encodeFloat32Vector(record.Vector)); err != nil {
+	if err := cache.SetQuestionVector(question, encodeFloat32Vector(record.Vector)); err != nil {  	//再写向量
 		// 允许留下不可搜索的孤立回答；不能先暴露一个没有回答的向量。
 		s.log.Error(fmt.Errorf("保存问题向量失败: %w", err))
 		return
 	}
 }
 
-// encodeFloat32Vector按固定小端序把float32数组编码为原始字节。
-// 不写入JSON、Base64或模型元数据，512维向量的结果固定为2048字节。
+// 向量编码
 func encodeFloat32Vector(vector []float32) []byte {
 	encoded := make([]byte, len(vector)*4)
 	for index, value := range vector {
@@ -264,7 +266,7 @@ func encodeFloat32Vector(vector []float32) []byte {
 	return encoded
 }
 
-// estimateResponseTokens计算如果本次缓存请求改走大模型，预计会使用的输入和输出token。
+// 缓存命中时如何估算节省token
 func (a *app) estimateResponseTokens(in *proto.ChatCompletionRequest, answer string) (int, int, error) {
 	_, promptTokens, _, _, err := a.buildChatCompletionRequest(in, true)
 	if err != nil {
@@ -281,7 +283,7 @@ func (a *app) estimateResponseTokens(in *proto.ChatCompletionRequest, answer str
 	return promptTokens, completionTokens, nil
 }
 
-// sendTokenUsage发送仅供后端统计使用的控制帧，不把统计JSON混入回答正文。
+// 发送token控制帧
 func (a *app) sendTokenUsage(stream proto.Chat_ChatCompletionStreamServer, id string, usage streamTokenUsage) error {
 	payload, err := json.Marshal(usage)
 	if err != nil {
@@ -290,7 +292,7 @@ func (a *app) sendTokenUsage(stream proto.Chat_ChatCompletionStreamServer, id st
 	return stream.Send(a.buildChatCompletionStreamResponse(id, string(payload), "", responseObjectUsage))
 }
 
-// sendTextStream把缓存或系统文本包装成与大模型相同的流式响应，并在结尾发送统计控制帧。
+// 缓存回答如何模拟成流式响应
 func (a *app) sendTextStream(stream proto.Chat_ChatCompletionStreamServer, id, text, object string, usage streamTokenUsage) error {
 	if err := stream.Send(a.buildChatCompletionStreamResponse(id, "", "", object)); err != nil {
 		return err
