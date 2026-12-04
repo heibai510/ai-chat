@@ -1,0 +1,31 @@
+# Git 和编辑器元数据
+.git/
+.gitignore
+.vscode/
+.idea/
+
+# 本机依赖、缓存和运行产物
+**/.venv/
+**/venv/
+**/node_modules/
+**/__pycache__/
+**/*.pyc
+**/runtime/logs/
+.cache/
+
+# 云端部署配置包含密钥，只通过 Compose 运行时只读挂载
+**/dev.cloud.yaml
+
+# 前端与 backend 的旧构建产物由多阶段镜像重新生成
+ai-chat-web/dist/
+ai-chat-backend/www/
+
+# Embedding 模型不属于 backend 镜像构建上下文
+models/
+
+# 其他镜像和临时产物
+docker-images/
+*.docker.tar
+*.log
+*.tmp
+*.bak
