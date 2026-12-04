@@ -10,7 +10,7 @@ ADD ./grpc_health_probe-linux-amd64 /usr/bin/grpc_health_probe
 RUN chmod +x /usr/bin/grpc_health_probe
 MAINTAINER nick
 WORKDIR /app/
-ADD ./dev.config.yaml /app/config.yaml
+ADD ./config.yaml /app/config.yaml
 ADD ./dict.txt /app/dict.txt
 COPY --from=stage0 /src/keywords-filter/keywords-filter ./
 # 指定入口程序

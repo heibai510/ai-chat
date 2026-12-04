@@ -1,123 +1,111 @@
-version: "3.8"
+name: ai-chat-local
+
 services:
+  embedding-service:
+    image: ai-chat/embedding-service:local  #镜像名称
+    build:
+      context: ../embedding-service
+      dockerfile: Dockerfile
+      network: host
+    network_mode: host    #表示容器直接使用Linux虚拟机的网络命名空间，所以Embedding服务在容器中监听0.0.0.0:8000
+    environment:      #环境变量
+      EMBEDDING_MODEL_PATH: /models/bge-small-zh-v1.5    #容器内模型目录
+      EMBEDDING_CPU_THREADS: "2"                         #模型推理最多使用2个CPU线程
+    volumes:
+      - ../models/bge-small-zh-v1.5:/models/bge-small-zh-v1.5:ro
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).read()"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 90s
+    init: true
+    restart: unless-stopped
+
   tokenizer:
-    image: 192.168.239.161:5000/2404/tokenizer:1.0.0
+    image: ai-chat/tokenizer:local
+    build:
+      context: ../tokenizer
+      dockerfile: Dockerfile
+      network: host
+    network_mode: host
     environment:
-      PORT: 3002
-    deploy:
-      mode: replicated
-      replicas: 2
-      endpoint_mode: vip
-      update_config:
-        parallelism: 2
-        order: start-first
-    command: ["sh","-c","nuxt --port 3002 --module tokenizer.py --workers 2"]
-  keywords:
-    image: 192.168.239.161:5000/2404/keywords-filter:1.0.0
-    deploy:
-      mode: replicated
-      replicas: 2
-      endpoint_mode: vip
-      update_config:
-        parallelism: 2
-        order: start-first
-      rollback_config:
-        parallelism: 2
-        order: start-first
-    healthcheck:
-      test: ["CMD","grpc_health_probe","-addr=:50051"]
-      interval: 5s
-      timeout: 1s
-      retries: 3
-      start_period: 1s
-    configs:
-      - source: 2404-keywords-conf
-        target: /app/config.yaml
-      - source: 2404-keywords-dict
-        target: /app/dict.txt
-  sensitive:
-    image: 192.168.239.161:5000/2404/keywords-filter:1.0.0
-    deploy:
-      mode: replicated
-      replicas: 2
-      endpoint_mode: vip
-      update_config:
-        parallelism: 2
-        order: start-first
-      rollback_config:
-        parallelism: 2
-        order: start-first
-    entrypoint: ["./keywords-filter"]
-    command: ["--config=config.yaml","--dict=dict.txt"]
-    healthcheck:
-      test: [ "CMD","grpc_health_probe","-addr=:50051" ]
-      interval: 5s
-      timeout: 1s
-      retries: 3
-      start_period: 1s
-    configs:
-      - source: 2404-sensitive-conf
-        target: /app/config.yaml
-      - source: 2404-sensitive-dict
-        target: /app/dict.txt
-  ai-chat-service:
-    image: 192.168.239.161:5000/2404/ai-chat-service:1.0.0
-    deploy:
-      mode: replicated
-      replicas: 2
-      endpoint_mode: vip
-      update_config:
-        parallelism: 2
-        order: start-first
-      rollback_config:
-        parallelism: 2
-        order: start-first
-    entrypoint: [ "./ai-chat-service" ]
-    command: [ "--config=config.yaml" ]
-    healthcheck:
-      test: [ "CMD","grpc_health_probe","-addr=:50051" ]
-      interval: 5s
-      timeout: 1s
-      retries: 3
-      start_period: 1s
-    configs:
-      - source: 2404-ai-chat-service-conf
-        target: /app/config.yaml
-  ai-chat-backend:
-    image: 192.168.239.161:5000/2404/ai-chat-backend:1.0.0
-    ports:
-      - "7080:80"
-    deploy:
-      mode: replicated
-      replicas: 2
-      endpoint_mode: vip
-      update_config:
-        parallelism: 2
-        order: start-first
-      rollback_config:
-        parallelism: 2
-        order: start-first
-    entrypoint: [ "./ai-chat-backend" ]
-    command: [ "--config=config.yaml" ]
-    healthcheck:
-      test: [ "CMD","curl","http://localhost/api/health" ]
-      interval: 5s
-      timeout: 1s
-      retries: 3
-      start_period: 1s
-    configs:
-      - source: 2404-ai-chat-backend-conf
-        target: /app/config.yaml
-configs:
-  2404-keywords-conf:
-    file: ./configs/keywords.yaml
-  2404-keywords-dict:
-    file: ./configs/keywords-dict.txt
-  2404-sensitive-conf:
-    file: ./configs/sensitive.yaml
-  2404-sensitive-dict:
-    file: ./configs/sensitive-dict.txt
-  2404-ai-chat-service-conf:
-    file: ./configs/ai-chat-service.yaml
-  2404-ai-chat-backend-conf:
-    file: ./configs/ai-chat-backend.yaml
+      PORT: "3002"
+    init: true
+    restart: unless-stopped
+
+  sensitive-filter:
+    image: ai-chat/keywords-filter:local
+    build:
+      context: ../keywords-filter
+      dockerfile: Dockerfile
+      network: host
+    network_mode: host
+    environment:
+      FILTER_SERVER_PORT: "50053"
+    command:
+      - --config=config.yaml
+      - --dict=dict.txt
+    volumes:
+      - ../keywords-filter/config.yaml:/app/config.yaml:ro
+      - ../keywords-filter/dict.txt:/app/dict.txt:ro
+    init: true
+    restart: unless-stopped
+
+  keywords-filter:
+    image: ai-chat/keywords-filter:local
+    build:
+      context: ../keywords-filter
+      dockerfile: Dockerfile
+      network: host
+    network_mode: host
+    environment:
+      FILTER_SERVER_PORT: "50054"
+    command:
+      - --config=config.yaml
+      - --dict=dict.txt
+    volumes:
+      - ../keywords-filter/config.yaml:/app/config.yaml:ro
+      - ../keywords-filter/keyword-dict.txt:/app/dict.txt:ro
+    init: true
+    restart: unless-stopped
+
+  chat-service:
+    image: ai-chat/chat-service:local
+    build:
+      context: ../ai-chat-service
+      dockerfile: Dockerfile
+      network: host
+    network_mode: host
+    volumes:
+      - ../ai-chat-service/config.yaml:/app/config.yaml:ro
+    depends_on:
+      embedding-service:
+        condition: service_healthy
+      tokenizer:
+        condition: service_started
+      sensitive-filter:
+        condition: service_started
+      keywords-filter:
+        condition: service_started
+    init: true
+    restart: unless-stopped
+
+  backend:
+    image: ai-chat/backend:local
+    build:
+      # backend 镜像同时编译 ai-chat-web，因此构建上下文必须是仓库根目录。
+      context: ..
+      dockerfile: ai-chat-backend/Dockerfile
+      network: host
+    network_mode: host
+    volumes:    #backend配置文件
+      - ../ai-chat-backend/config.yaml:/app/config.yaml:ro
+    depends_on:
+      - chat-service
+    init: true
+    restart: unless-stopped

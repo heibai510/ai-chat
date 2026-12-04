@@ -16,7 +16,7 @@ import (
 )
 
 var (
-	configFile = flag.String("config", "dev.config.yaml", "")
+	configFile = flag.String("config", "config.yaml", "")
 	dictFile   = flag.String("dict", "dict.txt", "")
 	formatDict = flag.Bool("format", false, "")
 )

@@ -24,7 +24,7 @@ import (
 )
 
 var (
-	configFile = flag.String("config", "dev.config.yaml", "")
+	configFile = flag.String("config", "config.yaml", "")
 )
 
 func main() {

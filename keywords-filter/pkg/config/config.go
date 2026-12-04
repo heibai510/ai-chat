@@ -22,6 +22,10 @@ var conf *Config
 func InitConfig(filePath string, typ ...string) {
 	v := viper.New()
 	v.SetConfigFile(filePath)
+	// 两个过滤服务共用同一份配置，由Compose分别覆盖监听端口。
+	if err := v.BindEnv("server.port", "FILTER_SERVER_PORT"); err != nil {
+		log.Fatal(err)
+	}
 	if len(typ) > 0 {
 		v.SetConfigType(typ[0])
 	}

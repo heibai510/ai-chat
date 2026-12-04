@@ -13,9 +13,6 @@
 **/runtime/logs/
 .cache/
 
-# 云端部署配置包含密钥，只通过 Compose 运行时只读挂载
-**/dev.cloud.yaml
-
 # 前端与 backend 的旧构建产物由多阶段镜像重新生成
 ai-chat-web/dist/
 ai-chat-backend/www/

@@ -10,7 +10,7 @@ ADD ./grpc_health_probe-linux-amd64 /usr/bin/grpc_health_probe
 RUN chmod +x /usr/bin/grpc_health_probe
 MAINTAINER nick
 WORKDIR /app/
-ADD ./dev.config.yaml /app/config.yaml
+ADD ./config.yaml /app/config.yaml
 COPY --from=stage0 /src/ai-chat-service/ai-chat-service ./
 # 指定入口程序
 ENTRYPOINT ["./ai-chat-service"]

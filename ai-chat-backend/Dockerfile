@@ -39,7 +39,7 @@ RUN chmod +x /usr/bin/curl
 WORKDIR /app
 
 # Compose 运行时会使用只读卷覆盖该默认配置。
-COPY ai-chat-backend/dev.config.yaml /app/config.yaml
+COPY ai-chat-backend/config.yaml /app/config.yaml
 COPY --from=frontend-builder /src/ai-chat-web/dist/ /app/www/
 COPY --from=backend-builder /src/ai-chat-backend/ai-chat-backend /app/ai-chat-backend
 

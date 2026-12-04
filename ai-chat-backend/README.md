@@ -10,9 +10,9 @@
 
 ```
 运行项目
-sudo docker compose -f ai-chat-stack/compose.local.yaml up -d
+sudo docker compose -f ai-chat-stack/compose.yaml up -d
 关闭项目
-sudo docker compose -f ai-chat-stack/compose.local.yaml down
+sudo docker compose -f ai-chat-stack/compose.yaml down
 
 key:
 ai_chat_service_（id）
