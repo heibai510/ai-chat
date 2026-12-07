@@ -34,7 +34,7 @@ type app struct {
 	log        log.ILogger
 }
 
-func (s *chatService) newApp(in *proto.ChatCompletionRequest) *app {
+func (s *chatService) newApp() *app {
 	conf := &openaiConf{
 		ApiKey:            s.config.Chat.ApiKey,
 		BaseUrl:           s.config.Chat.BaseUrl,
@@ -46,32 +46,6 @@ func (s *chatService) newApp(in *proto.ChatCompletionRequest) *app {
 		FrequencyPenalty:  s.config.Chat.FrequencyPenalty,
 		BotDesc:           s.config.Chat.BotDesc,
 		MinResponseTokens: s.config.Chat.MinResponseTokens,
-	}
-	if in.ChatParam != nil {
-		if in.ChatParam.Model != "" {
-			conf.Model = in.ChatParam.Model
-		}
-		if in.ChatParam.TopP != 0 {
-			conf.TopP = in.ChatParam.TopP
-		}
-		if in.ChatParam.FrequencyPenalty != 0 {
-			conf.FrequencyPenalty = in.ChatParam.FrequencyPenalty
-		}
-		if in.ChatParam.PresencePenalty != 0 {
-			conf.PresencePenalty = in.ChatParam.PresencePenalty
-		}
-		if in.ChatParam.Temperature != 0 {
-			conf.Temperature = in.ChatParam.Temperature
-		}
-		if in.ChatParam.BotDesc != "" {
-			conf.BotDesc = in.ChatParam.BotDesc
-		}
-		if in.ChatParam.MaxTokens != 0 {
-			conf.MaxTokens = int(in.ChatParam.MaxTokens)
-		}
-		if in.ChatParam.MinResponseTokens != 0 {
-			conf.MinResponseTokens = int(in.ChatParam.MinResponseTokens)
-		}
 	}
 	return &app{
 		openaiConf: conf,

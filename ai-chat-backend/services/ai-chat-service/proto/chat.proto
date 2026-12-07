@@ -3,24 +3,11 @@ option go_package = "ai-chat-service/proto";
 package ai_chat_service.zvoice.com;
 
 message ChatCompletionRequest {
-  string message = 1[json_name = "message"];
-  string id = 2[json_name = "id"];
-  string pid = 3[json_name = "p_id"];
-  bool enableContext = 4[json_name = "enable_context"];
-  ChatParam chatParam = 5[json_name = "chat_param"];
-}
+  string message = 1 [json_name = "message"];
 
-message ChatParam {
-  string model = 1[json_name = "model"];
-  int32  maxTokens = 2[json_name = "max_tokens"];
-  float temperature = 3[json_name = "temperature"];
-  float topP = 4[json_name = "top_p"];
-  float presencePenalty = 5[json_name = "presence_penalty"];
-  float frequencyPenalty = 6[json_name = "frequency_penalty"];
-  string botDesc =7[json_name = "bot_desc"];
-  int32 minResponseTokens = 8[json_name = "min_response_tokens"];
-  int32 contextTTL = 9[json_name = "context_ttl"];
-  int32 contextLen = 10[json_name = "context_len"];
+  // 防止未来错误复用已经删除的字段编号和名称。
+  reserved 2, 3, 4, 5;
+  reserved "id", "pid", "enableContext", "chatParam";
 }
 
 // 服务响应消息，非流式响应

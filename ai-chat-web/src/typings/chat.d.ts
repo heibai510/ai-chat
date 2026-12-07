@@ -9,8 +9,7 @@ declare namespace Chat {
 		source?: 'cache' | 'llm' | 'system' | 'stopped'
 		savedTokens?: number
 		totalTokens?: number
-		conversationOptions?: ConversationRequest | null
-		requestOptions: { prompt: string; options?: ConversationRequest | null }
+		requestOptions: { prompt: string }
 	}
 
 	interface History {
@@ -21,18 +20,11 @@ declare namespace Chat {
 
 	interface ChatState {
 		active: number | null
-		usingContext: boolean;
 		history: History[]
 		chat: { uuid: number; data: Chat[] }[]
 	}
 
-	interface ConversationRequest {
-		conversationId?: string
-		parentMessageId?: string
-	}
-
 	interface ConversationResponse {
-		conversationId: string
 		detail: {
 			choices: { finish_reason: string; index: number; logprobs: any; text: string }[]
 			created: number
@@ -42,7 +34,6 @@ declare namespace Chat {
 			usage: { completion_tokens: number; prompt_tokens: number; total_tokens: number }
 		}
 		id: string
-		parentMessageId: string
 		role: string
 		source: 'cache' | 'llm' | 'system'
 		text: string

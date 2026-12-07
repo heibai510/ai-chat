@@ -2,9 +2,7 @@
 import { computed, ref } from 'vue'
 import { NModal, NTabPane, NTabs } from 'naive-ui'
 import General from './General.vue'
-import Advanced from './Advanced.vue'
 import About from './About.vue'
-import { useAuthStore } from '@/store'
 import { SvgIcon } from '@/components/common'
 
 interface Props {
@@ -18,10 +16,6 @@ interface Emit {
 const props = defineProps<Props>()
 
 const emit = defineEmits<Emit>()
-
-const authStore = useAuthStore()
-
-const isChatGPTAPI = computed<boolean>(() => !!authStore.isChatGPTAPI)
 
 const active = ref('General')
 
@@ -50,15 +44,6 @@ const show = computed({
         </template>
         <div class="max-h-[calc(100vh-11rem)] overflow-y-auto px-1 pt-4">
           <General />
-        </div>
-      </NTabPane>
-      <NTabPane v-if="isChatGPTAPI" name="Advanced" tab="Advanced">
-        <template #tab>
-          <SvgIcon class="text-lg" icon="ri:equalizer-line" />
-          <span class="ml-2">{{ $t('setting.advanced') }}</span>
-        </template>
-        <div class="max-h-[calc(100vh-11rem)] overflow-y-auto px-1 pt-4">
-          <Advanced />
         </div>
       </NTabPane>
       <NTabPane name="Config" tab="Config">

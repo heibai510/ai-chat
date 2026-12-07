@@ -14,18 +14,6 @@ type Config struct {
 		Level   string
 		LogPath string `mapstructure:"logPath"`
 	} `mapstructure:"log"`
-	Chat struct {
-		Model             string  `mapstructure:"model"`
-		MaxTokens         int     `mapstructure:"max_tokens"`
-		Temperature       float32 `mapstructure:"temperature"`
-		TopP              float32 `mapstructure:"top_p"`
-		PresencePenalty   float32 `mapstructure:"presence_penalty"`
-		FrequencyPenalty  float32 `mapstructure:"frequency_penalty"`
-		BotDesc           string  `mapstructure:"bot_desc"`
-		MinResponseTokens int     `mapstructure:"min_response_tokens"`
-		ContextTTL        int     `mapstructure:"context_ttl"`
-		ContextLen        int     `mapstructure:"context_len"`
-	}
 	DependOn struct {
 		AiChatService struct {
 			Address     string

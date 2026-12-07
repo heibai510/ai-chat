@@ -1,68 +1,41 @@
 package controllers
 
 import (
-	"ai-chat-backend/pkg/config"	//保存模型参数、服务地址、访问令牌
-	"ai-chat-backend/pkg/log"    //项目自己的日志接口
-	"ai-chat-backend/services"		//服务调用公共功能，例如添加认证令牌
-	ai_chat_service "ai-chat-backend/services/ai-chat-service"	//管理到chat-service的gRPC连接池
-	"context"        //下面这个6个是Go的标准库
+	"ai-chat-backend/pkg/config"                               //保存模型参数、服务地址、访问令牌
+	"ai-chat-backend/pkg/log"                                  //项目自己的日志接口
+	"ai-chat-backend/services"                                 //服务调用公共功能，例如添加认证令牌
+	ai_chat_service "ai-chat-backend/services/ai-chat-service" //管理到chat-service的gRPC连接池
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"time"
 
 	ai_chat_service_proto "ai-chat-backend/services/ai-chat-service/proto"
-	"github.com/gin-gonic/gin"   //第三方库
+	"github.com/gin-gonic/gin" //第三方库
 	"github.com/google/uuid"
 	openai "github.com/sashabaranov/go-openai"
 	"k8s.io/klog/v2"
 )
 
-type ChatService struct {		//这个结构体是backend中聊天控制器的运行环境
-	config *config.Config    //模型参数、访问令牌、服务地址
-	log    log.ILogger		//日志输出接口
+type ChatService struct { //这个结构体是backend中聊天控制器的运行环境
+	config *config.Config //模型参数、访问令牌、服务地址
+	log    log.ILogger    //日志输出接口
 }
 
-type ChatCompletionParams struct {    
-	Model                 string        `json:"model"`
-	MaxTokens             int           `json:"max_tokens,omitempty"`
-	Temperature           float32       `json:"temperature,omitempty"`
-	PresencePenalty       float32       `json:"presence_penalty,omitempty"`
-	FrequencyPenalty      float32       `json:"frequency_penalty,omitempty"`
-	ChatSessionTTL        time.Duration `json:"chat_session_ttl"`
-	ChatMinResponseTokens int           `json:"chat_min_response_tokens"`
+// ChatMessageRequest 是网页调用聊天接口时唯一需要提交的业务字段。
+// 模型、上下文长度等生成参数统一由 chat-service 的配置文件管理。
+type ChatMessageRequest struct {
+	Prompt string `json:"prompt"`
 }
 
-type ChatMessageRequest struct {			//网页发送的数据结构
-	Prompt  string                    `json:"prompt"`
-	Options ChatMessageRequestOptions `json:"options"`
-}
-
-/*例如
-{
-  "prompt": "中国的首都是哪里？",
-  "options": {
-    "name": "",
-    "parentMessageId": "上一条消息ID"
-  }
-}
-*/
-
-type ChatMessageRequestOptions struct {
-	Name            string `json:"name"`       //当前文件里没有使用
-	ParentMessageId string `json:"parentMessageId"`      //表示当前问题接在哪条历史消息后面
-}
-
-type ChatMessage struct {			//backend 每次发给网页的数据
-	ID              string                                              `json:"id"`					//当前回答的唯一ID
-	Text            string                                              `json:"text"`				//到目前为止已经收到的完整回答
-	Role            string                                              `json:"role"`
-	Name            string                                              `json:"name"`
-	Delta           string                                              `json:"delta"`
-	Detail          *ai_chat_service_proto.ChatCompletionStreamResponse `json:"detail"`
-	TokenCount      int                                                 `json:"tokenCount"`
-	ParentMessageId string                                              `json:"parentMessageId"`
+type ChatMessage struct { //backend 每次发给网页的数据
+	ID         string                                              `json:"id"`   //当前回答的唯一ID
+	Text       string                                              `json:"text"` //到目前为止已经收到的完整回答
+	Role       string                                              `json:"role"`
+	Name       string                                              `json:"name"`
+	Delta      string                                              `json:"delta"`
+	Detail     *ai_chat_service_proto.ChatCompletionStreamResponse `json:"detail"`
+	TokenCount int                                                 `json:"tokenCount"`
 	// Source标记回答来自KVStore缓存、大模型或系统拦截回复。
 	Source           string `json:"source"`
 	UsageFinal       bool   `json:"usageFinal"`
@@ -81,16 +54,18 @@ type streamTokenUsage struct {
 	TotalTokens      int    `json:"totalTokens"`
 	SavedTokens      int    `json:"savedTokens"`
 }
-//创建backend聊天控制器
+
+// 创建backend聊天控制器
 func NewChatService(config *config.Config, log log.ILogger) (*ChatService, error) {
 	return &ChatService{
 		config: config,
 		log:    log,
 	}, nil
 }
-//核心入口，收到聊天HTTP请求后的执行方法
+
+// 核心入口，收到聊天HTTP请求后的执行方法
 func (chat *ChatService) ChatProcess(ctx *gin.Context) {
-	payload := ChatMessageRequest{}		//解析网页JSON
+	payload := ChatMessageRequest{} //解析网页JSON
 	if err := ctx.BindJSON(&payload); err != nil {
 		klog.Error(err)
 		ctx.JSON(200, gin.H{
@@ -101,41 +76,23 @@ func (chat *ChatService) ChatProcess(ctx *gin.Context) {
 		return
 	}
 
-	messageID := uuid.New().String()	//生成消息ID
-
 	result := ChatMessage{
-		ID:              uuid.New().String(),
-		Role:            openai.ChatMessageRoleAssistant,
-		Text:            "",
-		ParentMessageId: messageID,
+		ID:   uuid.New().String(),
+		Role: openai.ChatMessageRoleAssistant,
+		Text: "",
 	}
 
-	aiChatServicePool := ai_chat_service.GetAiChatServiceClientPool()	//从gRPC连接池获取连接
+	aiChatServicePool := ai_chat_service.GetAiChatServiceClientPool() //从gRPC连接池获取连接
 	conn := aiChatServicePool.Get()
 	defer aiChatServicePool.Put(conn)
 	//添加认证信息
-	ctx1 := services.AppendBearerTokenToContext(context.Background(), chat.config.DependOn.AiChatService.AccessToken)
+	ctx1 := services.AppendBearerTokenToContext(
+		ctx.Request.Context(),
+		chat.config.DependOn.AiChatService.AccessToken,
+	)
 	//构造gRPC请求
 	in := &ai_chat_service_proto.ChatCompletionRequest{
-		Id:            messageID,
-		Message:       payload.Prompt,
-		Pid:           payload.Options.ParentMessageId,
-		EnableContext: false,
-		ChatParam: &ai_chat_service_proto.ChatParam{
-			Model:             chat.config.Chat.Model,
-			MaxTokens:         int32(chat.config.Chat.MaxTokens),
-			Temperature:       chat.config.Chat.Temperature,
-			TopP:              chat.config.Chat.TopP,
-			PresencePenalty:   chat.config.Chat.PresencePenalty,
-			FrequencyPenalty:  chat.config.Chat.FrequencyPenalty,
-			BotDesc:           chat.config.Chat.BotDesc,
-			ContextTTL:        int32(chat.config.Chat.ContextTTL),
-			ContextLen:        int32(chat.config.Chat.ContextLen),
-			MinResponseTokens: int32(chat.config.Chat.MinResponseTokens),
-		},
-	}
-	if in.Pid != "" {		//判断是否启用上下文
-		in.EnableContext = true
+		Message: payload.Prompt,
 	}
 
 	aiChatServiceClient := ai_chat_service_proto.NewChatClient(conn)
@@ -153,7 +110,7 @@ func (chat *ChatService) ChatProcess(ctx *gin.Context) {
 
 	firstChunk := true
 	ctx.Header("Content-type", "application/octet-stream")
-	for {		//循环接收gRPC流
+	for { //循环接收gRPC流
 		rsp, err := stream.Recv()
 		if errors.Is(err, io.EOF) {
 			return
@@ -172,7 +129,7 @@ func (chat *ChatService) ChatProcess(ctx *gin.Context) {
 		if rsp.Id != "" {
 			result.ID = rsp.Id
 		}
-		result.UsageFinal = false		//处理token统计帧
+		result.UsageFinal = false //处理token统计帧
 		if rsp.Object == "chat.completion.usage" {
 			if len(rsp.Choices) > 0 && rsp.Choices[0].Delta != nil {
 				usage := streamTokenUsage{}
@@ -190,7 +147,7 @@ func (chat *ChatService) ChatProcess(ctx *gin.Context) {
 				result.Delta = ""
 			}
 		} else {
-			switch rsp.Object {		//处理普通正文帧
+			switch rsp.Object { //处理普通正文帧
 			case "chat.completion.cache":
 				result.Source = "cache"
 			case "chat.completion.system":
@@ -209,7 +166,7 @@ func (chat *ChatService) ChatProcess(ctx *gin.Context) {
 			}
 		}
 
-		bts, err := json.Marshal(result)  //序列化并发送给网页
+		bts, err := json.Marshal(result) //序列化并发送给网页
 		if err != nil {
 			klog.Error(err)
 			ctx.JSON(200, gin.H{
