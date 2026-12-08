@@ -192,15 +192,12 @@ func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stre
 	}); err != nil {
 		return err
 	}
-	//回答完成后的两个后台任务  1.保存回答和向量   2.关键词统计
+	// 回答完成后异步保存回答和向量。
 	go s.saveQuestionAnswerAndSemantic(in.Message, completionContent)
-	go func() {
-		keywords := app.keywords(in)
-		if len(keywords) > 0 {
-			s.busMetrics.KeywordsQuestionsTotalCounter.Inc()
-		}
-		s.busMetrics.QuestionsTotalCounter.Inc()
-	}()
+
+	// Prometheus Counter本身支持并发且递增操作很轻量，不需要额外goroutine。
+	s.busMetrics.QuestionsTotalCounter.Inc()
+
 	return nil
 }
 

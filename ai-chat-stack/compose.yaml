@@ -56,24 +56,6 @@ services:
     init: true
     restart: unless-stopped
 
-  keywords-filter:
-    image: ai-chat/keywords-filter:local
-    build:
-      context: ../keywords-filter
-      dockerfile: Dockerfile
-      network: host
-    network_mode: host
-    environment:
-      FILTER_SERVER_PORT: "50054"
-    command:
-      - --config=config.yaml
-      - --dict=dict.txt
-    volumes:
-      - ../keywords-filter/config.yaml:/app/config.yaml:ro
-      - ../keywords-filter/keyword-dict.txt:/app/dict.txt:ro
-    init: true
-    restart: unless-stopped
-
   chat-service:
     image: ai-chat/chat-service:local
     build:
@@ -89,8 +71,6 @@ services:
       tokenizer:
         condition: service_started
       sensitive-filter:
-        condition: service_started
-      keywords-filter:
         condition: service_started
     init: true
     restart: unless-stopped

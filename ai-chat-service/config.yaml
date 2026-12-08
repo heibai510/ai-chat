@@ -53,9 +53,6 @@ dependOn:
   sensitive:
     address: "localhost:50053"      #gRPC服务器地址
     accessToken: "ang1chubdev1ozhome256487d22sapguuv1ozhom"
-  keywords:
-    address: "localhost:50054"      #关键词提取服务，用于从用户问题中提取关键词和记录统计信息
-    accessToken: "ang1chubdev1ozhome256487d22sapguuv1ozhom"
   tokenizer:
     address: "http://127.0.0.1:3002"  #token计算服务
 embedding:
