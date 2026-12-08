@@ -43,10 +43,17 @@ type chatService struct {
 	log        log.ILogger
 	vectorData vector_data.IChatRecordsData
 	busMetrics *metrics_bus.BusMetrics
+	normalizer *semanticNormalizer
 }
 
 func NewChatService(vectorData vector_data.IChatRecordsData, config *config.Config, log log.ILogger, busMetrics *metrics_bus.BusMetrics) proto.ChatServer {
-	return &chatService{config: config, log: log, vectorData: vectorData, busMetrics: busMetrics}
+	return &chatService{
+		config:     config,
+		log:        log,
+		vectorData: vectorData,
+		busMetrics: busMetrics,
+		normalizer: newSemanticNormalizer(config.SemanticNormalization),
+	}
 }
 
 func (s *chatService) ChatCompletion(ctx context.Context, in *proto.ChatCompletionRequest) (*proto.ChatCompletionResponse, error) {
@@ -206,15 +213,27 @@ func (s *chatService) loadCachedAnswer(ctx context.Context, cache chat_context.C
 	if !s.config.SemanticSearch.Enabled {
 		return "", false
 	}
-	matches, err := s.vectorData.QueryData(ctx, question)
+	semanticQuestion := s.normalizer.Normalize(question)
+	matches, err := s.vectorData.QueryData(ctx, semanticQuestion)
 	if err != nil {
 		s.log.Error(fmt.Errorf("语义缓存查询失败: %w", err))
 		return "", false
 	}
-	if len(matches) == 0 || matches[0] == nil || matches[0].Score <= threshold {
+	if len(matches) == 0 || matches[0] == nil {
+		s.log.InfoF("语义缓存无候选: original=%q normalized=%q",
+			question, semanticQuestion)
 		return "", false
 	}
-	answer, found, err := cache.GetAnswer(matches[0].Question)
+	candidate := matches[0]
+	accepted := candidate.Score > threshold
+	s.log.InfoF(
+		"语义缓存候选: original=%q normalized=%q matched=%q score=%.4f threshold=%.4f accepted=%t",
+		question, semanticQuestion, candidate.Question, candidate.Score, threshold, accepted,
+	)
+	if !accepted {
+		return "", false
+	}
+	answer, found, err := cache.GetAnswer(candidate.Question)
 	if err != nil {
 		s.log.Error(fmt.Errorf("读取KVStore问答缓存失败: %w", err))
 		return "", false
@@ -235,7 +254,8 @@ func (s *chatService) saveQuestionAnswerAndSemantic(question, answer string) {
 		}
 		return
 	}
-	record := &vector_data.ChatRecord{Question: question}
+	semanticQuestion := s.normalizer.Normalize(question)
+	record := &vector_data.ChatRecord{Question: semanticQuestion}
 	if err := s.vectorData.EmbedData(context.Background(), []*vector_data.ChatRecord{record}); err != nil {
 		s.log.Error(fmt.Errorf("生成问题向量失败: %w", err))
 		return

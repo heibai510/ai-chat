@@ -5,6 +5,19 @@ import (
 	"log"
 )
 
+// SemanticAliasGroup定义一组语义等价的领域术语。
+// Canonical是生成向量时使用的规范词，Aliases是需要替换的别名。
+type SemanticAliasGroup struct {
+	Canonical string   `mapstructure:"canonical"`
+	Aliases   []string `mapstructure:"aliases"`
+}
+
+// SemanticNormalizationConfig配置生成向量前的术语归一化。
+type SemanticNormalizationConfig struct {
+	Enabled bool                 `mapstructure:"enabled"`
+	Groups  []SemanticAliasGroup `mapstructure:"groups"`
+}
+
 type Config struct {
 	Server struct {
 		IP          string
@@ -76,6 +89,8 @@ type Config struct {
 		Enabled        bool    `mapstructure:"enabled"`
 		ScoreThreshold float32 `mapstructure:"score_threshold"`
 	} `mapstructure:"semantic_search"`
+	// SemanticNormalization配置Embedding之前的领域术语归一化。
+	SemanticNormalization SemanticNormalizationConfig `mapstructure:"semantic_normalization"`
 }
 
 var conf *Config

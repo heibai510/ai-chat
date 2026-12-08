@@ -68,3 +68,26 @@ semantic_search:      #语义缓存检索
   enabled: true       #开启语义缓存，关闭后不会生成问题向量，也不会执行VSEARCH
   score_threshold: 0.70   #相似度必须大于0.7，才读取历史回答
 
+# 生成Embedding之前进行领域术语归一化。
+# 归一化结果只用于生成向量，KVStore中的问答key仍保留用户原始问题。
+semantic_normalization:
+  enabled: true
+  groups:
+    - canonical: "红黑树"
+      aliases:
+        - "rbtree"
+        - "rb tree"
+        - "rb_tree"
+        - "rb-tree"
+        - "red black tree"
+        - "red-black tree"
+
+    - canonical: "二叉搜索树"
+      aliases:
+        - "bst"
+        - "binary search tree"
+
+    - canonical: "大语言模型"
+      aliases:
+        - "llm"
+        - "large language model"
