@@ -18,16 +18,15 @@ import (
 	"cached-api/internal/kvstore"
 )
 
-type Match struct {
-	Question string
-	Score    float32
-	Found    bool
+type LookupResult struct {
+	Answer string
+	Score  float32
+	Found  bool
 }
 
 // SemanticCache把上层问答流程与具体向量后端隔开，后续FAISS和pgvector只需实现此接口。
 type SemanticCache interface {
-	Search(context.Context, []float32) (Match, error)
-	GetAnswer(context.Context, string) (string, bool, error)
+	Lookup(context.Context, []float32) (LookupResult, error)
 	Put(context.Context, string, string, []float32) error
 }
 
@@ -58,17 +57,9 @@ func NewKVStore(c *config.Config) (SemanticCache, error) {
 	return &kvstoreCache{read: read, write: write}, nil
 }
 
-func (k *kvstoreCache) Search(ctx context.Context, v []float32) (Match, error) {
-	q, score, found, err := k.read.VectorSearch(ctx, encodeVector(v))
-	return Match{Question: q, Score: score, Found: found}, err
-}
-
-func (k *kvstoreCache) GetAnswer(ctx context.Context, question string) (string, bool, error) {
-	value, err := k.read.Get(ctx, "qa:answer:"+question)
-	if errors.Is(err, kvstore.ErrNil) {
-		return "", false, nil
-	}
-	return value, err == nil, err
+func (k *kvstoreCache) Lookup(ctx context.Context, v []float32) (LookupResult, error) {
+	answer, score, found, err := k.read.Lookup(ctx, encodeVector(v))
+	return LookupResult{Answer: answer, Score: score, Found: found}, err
 }
 
 func (k *kvstoreCache) Put(ctx context.Context, question, answer string, vector []float32) error {

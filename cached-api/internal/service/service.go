@@ -60,27 +60,22 @@ func (s *Service) AnswerStream(in *proto.AnswerRequest, stream proto.Answer_Answ
 		s.observe(fields, "embedding_query", start, err)
 		if err == nil {
 			start = time.Now()
-			match, searchErr := s.cache.Search(stream.Context(), vector)
-			s.observe(fields, "vsearch", start, searchErr)
-			if searchErr == nil && match.Found {
-				s.logger.WithFields(fields).WithFields(logrus.Fields{"stage": "vsearch", "score": match.Score, "accepted": match.Score > s.conf.SemanticSearch.ScoreThreshold}).Info("语义缓存候选")
-				if match.Score > s.conf.SemanticSearch.ScoreThreshold {
-					start = time.Now()
-					answer, found, getErr := s.cache.GetAnswer(stream.Context(), match.Question)
-					s.observe(fields, "get", start, getErr)
-					if getErr == nil && found {
-						prompt, completion := s.estimate(stream.Context(), question, answer)
-						if err := s.sendText(stream, answer, proto.AnswerSource_ANSWER_SOURCE_CACHE); err != nil {
-							return err
-						}
-						if err := stream.Send(&proto.AnswerEvent{Type: proto.AnswerEventType_ANSWER_EVENT_TYPE_USAGE, Source: proto.AnswerSource_ANSWER_SOURCE_CACHE,
-							Usage: &proto.TokenUsage{PromptTokens: int32(prompt), CompletionTokens: int32(completion), SavedTokens: int32(prompt + completion)}}); err != nil {
-							return err
-						}
-						s.metrics.Requests.WithLabelValues("cache", domain).Inc()
-						s.logger.WithFields(fields).WithField("source", "cache").Info("cached-api请求完成")
-						return stream.Send(&proto.AnswerEvent{Type: proto.AnswerEventType_ANSWER_EVENT_TYPE_DONE, Source: proto.AnswerSource_ANSWER_SOURCE_CACHE})
+			result, lookupErr := s.cache.Lookup(stream.Context(), vector)
+			s.observe(fields, "lookup", start, lookupErr)
+			if lookupErr == nil && result.Found {
+				s.logger.WithFields(fields).WithFields(logrus.Fields{"stage": "lookup", "score": result.Score, "accepted": result.Score > s.conf.SemanticSearch.ScoreThreshold}).Info("语义缓存候选")
+				if result.Score > s.conf.SemanticSearch.ScoreThreshold {
+					prompt, completion := s.estimate(stream.Context(), question, result.Answer)
+					if err := s.sendText(stream, result.Answer, proto.AnswerSource_ANSWER_SOURCE_CACHE); err != nil {
+						return err
 					}
+					if err := stream.Send(&proto.AnswerEvent{Type: proto.AnswerEventType_ANSWER_EVENT_TYPE_USAGE, Source: proto.AnswerSource_ANSWER_SOURCE_CACHE,
+						Usage: &proto.TokenUsage{PromptTokens: int32(prompt), CompletionTokens: int32(completion), SavedTokens: int32(prompt + completion)}}); err != nil {
+						return err
+					}
+					s.metrics.Requests.WithLabelValues("cache", domain).Inc()
+					s.logger.WithFields(fields).WithField("source", "cache").Info("cached-api请求完成")
+					return stream.Send(&proto.AnswerEvent{Type: proto.AnswerEventType_ANSWER_EVENT_TYPE_DONE, Source: proto.AnswerSource_ANSWER_SOURCE_CACHE})
 				}
 			}
 		}

@@ -88,7 +88,9 @@ func (p *Pool) Set(ctx context.Context, key string, value []byte) error {
 	return nil
 }
 
-func (p *Pool) VectorSearch(ctx context.Context, vector []byte) (string, float32, bool, error) {
+// Lookup发送一次VSEARCH，服务端在内部完成向量检索和答案查找。
+// 命中响应为一个bulk string：<score><TAB><answer>。
+func (p *Pool) Lookup(ctx context.Context, vector []byte) (string, float32, bool, error) {
 	r, err := p.execute(ctx, "VSEARCH", string(vector))
 	if errors.Is(err, ErrNil) {
 		return "", 0, false, nil
@@ -98,7 +100,7 @@ func (p *Pool) VectorSearch(ctx context.Context, vector []byte) (string, float32
 	}
 	pos := strings.IndexByte(r.value, '\t')
 	if r.kind != '$' || pos <= 0 || pos == len(r.value)-1 {
-		return "", 0, false, errors.New("kvstore: malformed VSEARCH reply")
+		return "", 0, false, errors.New("kvstore: malformed VSEARCH lookup reply")
 	}
 	score, err := strconv.ParseFloat(r.value[:pos], 32)
 	if err != nil {

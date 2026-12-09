@@ -44,7 +44,7 @@ func main() {
 	logger.SetOutput(log.GetRotateWriter(cnf.Log.LogPath))
 	logger.SetPrintCaller(true)
 
-	// AI-chat现在只有cached-api一条回答路径，启动失败时直接终止，禁止静默回退。
+	// AI-chat现在只有cached-api一条回答路径
 	answerClient, err := cached_api.New(cnf)
 	if err != nil {
 		log.Fatal(err)
