@@ -10,6 +10,7 @@ import (
 	"ai-chat-service/pkg/config"
 	"ai-chat-service/pkg/log"
 	"ai-chat-service/proto"
+	cached_api "ai-chat-service/services/cached-api"
 	"flag"
 	"fmt"
 	"github.com/prometheus/client_golang/prometheus"
@@ -19,6 +20,7 @@ import (
 	"google.golang.org/grpc/health"
 	"google.golang.org/grpc/health/grpc_health_v1"
 	"net/http"
+	"strings"
 
 	"net"
 )
@@ -49,9 +51,27 @@ func main() {
 	logger.SetOutput(log.GetRotateWriter(cnf.Log.LogPath))
 	logger.SetPrintCaller(true)
 
-	// 根据配置初始化 Redis 或 KVStore 上下文缓存。
-	if err := chat_context.InitContextCache(cnf); err != nil {
-		log.Fatal(err)
+	providerType := strings.ToLower(strings.TrimSpace(cnf.AnswerProvider.Type))
+	if providerType == "" {
+		providerType = "legacy"
+	}
+	var vectorData vector_data.IChatRecordsData
+	var answerClient *cached_api.Client
+	if providerType == "remote" {
+		var clientErr error
+		answerClient, clientErr = cached_api.New(cnf)
+		if clientErr != nil {
+			log.Fatal(clientErr)
+		}
+		defer answerClient.Close()
+	} else if providerType == "legacy" {
+		// 旧链路仍可手动选择，但remote模式不再初始化AI进程内的KVStore连接池。
+		if err := chat_context.InitContextCache(cnf); err != nil {
+			log.Fatal(err)
+		}
+		vectorData = vector_data.NewChatRecordsData(cnf, chat_context.GetReadKVStorePool())
+	} else {
+		log.Fatal(fmt.Sprintf("未知answer_provider.type=%s，只支持remote或legacy", providerType))
 	}
 
 	lis, err := net.Listen("tcp", fmt.Sprintf("%s:%d", cnf.Server.IP, cnf.Server.Port))
@@ -61,10 +81,11 @@ func main() {
 	s := grpc.NewServer(grpc.UnaryInterceptor(interceptor.UnaryAuthInterceptor), grpc.StreamInterceptor(metrics_app.NewStreamMiddleware(registry).WrapHandler()))
 
 	service := server.NewChatService(
-		vector_data.NewChatRecordsData(cnf, chat_context.GetReadKVStorePool()),
+		vectorData,
 		cnf,
 		logger,
 		busMetrics,
+		answerClient,
 	)
 
 	proto.RegisterChatServer(s, service)

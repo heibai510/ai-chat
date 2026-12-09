@@ -1,0 +1,46 @@
+server:
+  ip: 0.0.0.0
+  port: 50056
+  health_port: 8081
+  access_token: "cached-api-local-access-token"
+
+log:
+  level: "info"
+
+chat:
+  # 大模型密钥直接由本配置提供。
+  api_key: "sk-83b9f150e9ec45b9886dcbe6e097eab6"
+  base_url: "https://api.deepseek.com"
+  model: "deepseek-flash"
+  max_tokens: 32768
+  temperature: 0.8
+  top_p: 0.9
+  presence_penalty: 0.8
+  frequency_penalty: 0.5
+  bot_desc: "你是一个AI助手，我需要你模拟一名资深的软件工程师来回答我的问题"
+  min_response_tokens: 16384
+
+kvstore:
+  write_host: "127.0.0.1"
+  write_port: 12000
+  read_host: "127.0.0.1"
+  read_port: 12001
+  pool_size: 8
+  dial_timeout_ms: 1000
+  read_timeout_ms: 2000
+  write_timeout_ms: 2000
+  pool_wait_timeout_ms: 1000
+
+embedding:
+  url: "http://127.0.0.1:8000"
+  dimension: 512
+  timeout_ms: 3000
+
+tokenizer:
+  url: "http://127.0.0.1:3002"
+  timeout_ms: 3000
+
+semantic_search:
+  backend: "kvstore"
+  enabled: true
+  score_threshold: 0.70

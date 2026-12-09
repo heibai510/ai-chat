@@ -40,6 +40,14 @@ type Config struct {
 		BotDesc           string  `mapstructure:"bot_desc"`
 		MinResponseTokens int     `mapstructure:"min_response_tokens"`
 	}
+	// AnswerProvider决定回答由旧的进程内链路还是独立cached-api提供。
+	// 只允许手动选择remote或legacy，不在运行时自动切换。
+	AnswerProvider struct {
+		Type          string `mapstructure:"type"`
+		Address       string `mapstructure:"address"`
+		AccessToken   string `mapstructure:"access_token"`
+		DefaultDomain string `mapstructure:"default_domain"`
+	} `mapstructure:"answer_provider"`
 	Redis struct {
 		Host string
 		Port int

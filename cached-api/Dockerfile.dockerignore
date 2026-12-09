@@ -1,0 +1,5 @@
+**
+!cached-api/**
+!cached-api/go.mod
+!cached-api/go.sum
+cached-api/config.yaml

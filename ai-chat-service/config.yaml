@@ -32,6 +32,13 @@ chat:
   bot_desc: "你是一个AI助手，我需要你模拟一名资深的软件工程师来回答我的问题"
   # 单次请求，保留的响应tokens数量
   min_response_tokens: 16384
+
+# 回答提供方只允许手动选择：remote使用独立cached-api，legacy使用本进程旧链路。
+answer_provider:
+  type: "remote"
+  address: "127.0.0.1:50056"
+  access_token: "cached-api-local-access-token"
+  default_domain: "programming"
 redis:
   host: "127.0.0.1"
   port: 6379

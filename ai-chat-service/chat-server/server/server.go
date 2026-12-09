@@ -7,13 +7,16 @@ import (
 	"ai-chat-service/pkg/config"                            //项目配置
 	"ai-chat-service/pkg/log"                               //日志
 	"ai-chat-service/proto"                                 //gRPC请求和响应类型
-	"ai-chat-service/services/tokenizer"                    //统计token数
+	cached_api "ai-chat-service/services/cached-api"
+	"ai-chat-service/services/tokenizer" //统计token数
+	cached_proto "cached-api/proto"
 	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
 	"math"
+	"strings"
 
 	"github.com/golang/protobuf/jsonpb"
 	"github.com/google/uuid"
@@ -39,26 +42,26 @@ type streamTokenUsage struct {
 
 type chatService struct {
 	proto.UnimplementedChatServer
-	config     *config.Config
-	log        log.ILogger
-	vectorData vector_data.IChatRecordsData
-	busMetrics *metrics_bus.BusMetrics
-	normalizer *semanticNormalizer
+	config       *config.Config
+	log          log.ILogger
+	vectorData   vector_data.IChatRecordsData
+	busMetrics   *metrics_bus.BusMetrics
+	normalizer   *semanticNormalizer
+	answerClient *cached_api.Client
 }
 
-func NewChatService(vectorData vector_data.IChatRecordsData, config *config.Config, log log.ILogger, busMetrics *metrics_bus.BusMetrics) proto.ChatServer {
+func NewChatService(vectorData vector_data.IChatRecordsData, config *config.Config, log log.ILogger, busMetrics *metrics_bus.BusMetrics, answerClient *cached_api.Client) proto.ChatServer {
 	return &chatService{
-		config:     config,
-		log:        log,
-		vectorData: vectorData,
-		busMetrics: busMetrics,
-		normalizer: newSemanticNormalizer(config.SemanticNormalization),
+		config:       config,
+		log:          log,
+		vectorData:   vectorData,
+		busMetrics:   busMetrics,
+		normalizer:   newSemanticNormalizer(config.SemanticNormalization),
+		answerClient: answerClient,
 	}
 }
 
 func (s *chatService) ChatCompletion(ctx context.Context, in *proto.ChatCompletionRequest) (*proto.ChatCompletionResponse, error) {
-	answerCache := chat_context.NewReadContextCache()
-	defer answerCache.Close()
 	app := s.newApp()
 	ok, msg, err := app.sensitive(in) //敏感词检测
 	if err != nil {
@@ -68,6 +71,11 @@ func (s *chatService) ChatCompletion(ctx context.Context, in *proto.ChatCompleti
 	if !ok { //如果命中敏感词，返回系统回答
 		return app.buildChatCompletionResponse(msg, responseObjectSystem), nil
 	}
+	if s.answerClient != nil {
+		return s.chatCompletionRemote(ctx, in)
+	}
+	answerCache := chat_context.NewReadContextCache()
+	defer answerCache.Close()
 	//查询语义缓存
 	if answer, hit := s.loadCachedAnswer(ctx, answerCache, in.Message); hit {
 		return app.buildChatCompletionResponse(answer, responseObjectCache), nil
@@ -103,8 +111,6 @@ func (s *chatService) ChatCompletion(ctx context.Context, in *proto.ChatCompleti
 
 // 网页聊天真正使用的核心接口
 func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stream proto.Chat_ChatCompletionStreamServer) error {
-	answerCache := chat_context.NewReadContextCache() //创建读缓存和请求环境
-	defer answerCache.Close()
 	app := s.newApp()
 	ok, msg, err := app.sensitive(in) //敏感词检测
 	if err != nil {
@@ -115,6 +121,11 @@ func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stre
 		s.busMetrics.SensitiveQuestionsTotalCounter.Inc()
 		return app.sendTextStream(stream, uuid.New().String(), msg, responseObjectSystem, streamTokenUsage{Source: "system"})
 	}
+	if s.answerClient != nil {
+		return s.chatCompletionStreamRemote(in, stream)
+	}
+	answerCache := chat_context.NewReadContextCache() //旧链路才创建KVStore读连接
+	defer answerCache.Close()
 	//缓存命中分支
 	if answer, hit := s.loadCachedAnswer(stream.Context(), answerCache, in.Message); hit {
 		usage := streamTokenUsage{Source: "cache"}
@@ -199,6 +210,118 @@ func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stre
 	s.busMetrics.QuestionsTotalCounter.Inc()
 
 	return nil
+}
+
+// chatCompletionRemote把独立cached-api的事件还原为现有前端兼容的响应。
+func (s *chatService) chatCompletionRemote(ctx context.Context, in *proto.ChatCompletionRequest) (*proto.ChatCompletionResponse, error) {
+	requestID := uuid.NewString()
+	remote, err := s.answerClient.AnswerStream(ctx, requestID, "", in.Message, s.normalizer.Normalize(in.Message))
+	if err != nil {
+		return nil, err
+	}
+	var content strings.Builder
+	object := "chat.completion"
+	usage := &proto.Usage{}
+	for {
+		event, recvErr := remote.Recv()
+		if recvErr == io.EOF {
+			break
+		}
+		if recvErr != nil {
+			return nil, recvErr
+		}
+		switch event.GetType() {
+		case cached_proto.AnswerEventType_ANSWER_EVENT_TYPE_CONTENT:
+			content.WriteString(event.GetContent())
+			if event.GetSource() == cached_proto.AnswerSource_ANSWER_SOURCE_CACHE {
+				object = responseObjectCache
+			}
+		case cached_proto.AnswerEventType_ANSWER_EVENT_TYPE_USAGE:
+			if value := event.GetUsage(); value != nil {
+				usage.PromptTokens = int32(value.PromptTokens)
+				usage.CompletionTokens = int32(value.CompletionTokens)
+				usage.TotalTokens = int32(value.TotalTokens)
+			}
+		case cached_proto.AnswerEventType_ANSWER_EVENT_TYPE_ERROR:
+			if value := event.GetError(); value != nil {
+				return nil, fmt.Errorf("cached-api[%s/%s]: %s", value.Stage, value.Code, value.Message)
+			}
+		case cached_proto.AnswerEventType_ANSWER_EVENT_TYPE_DONE:
+			response := s.newApp().buildChatCompletionResponse(content.String(), object)
+			response.Usage = usage
+			return response, nil
+		}
+	}
+	return nil, fmt.Errorf("cached-api流结束前没有DONE事件")
+}
+
+func (s *chatService) chatCompletionStreamRemote(in *proto.ChatCompletionRequest, stream proto.Chat_ChatCompletionStreamServer) error {
+	requestID := uuid.NewString()
+	remote, err := s.answerClient.AnswerStream(stream.Context(), requestID, "", in.Message, s.normalizer.Normalize(in.Message))
+	if err != nil {
+		s.busMetrics.ErrQuestionsTotalCounter.Inc()
+		return err
+	}
+	object := "chat.completion.chunk"
+	sentStart := false
+	for {
+		event, recvErr := remote.Recv()
+		if recvErr == io.EOF {
+			return fmt.Errorf("cached-api流结束前没有DONE事件")
+		}
+		if recvErr != nil {
+			return recvErr
+		}
+		if event.GetSource() == cached_proto.AnswerSource_ANSWER_SOURCE_CACHE {
+			object = responseObjectCache
+		}
+		switch event.GetType() {
+		case cached_proto.AnswerEventType_ANSWER_EVENT_TYPE_CONTENT:
+			if !sentStart {
+				if err := stream.Send(s.newApp().buildChatCompletionStreamResponse(requestID, "", "", object)); err != nil {
+					return err
+				}
+				sentStart = true
+			}
+			if err := stream.Send(s.newApp().buildChatCompletionStreamResponse(requestID, event.GetContent(), "", object)); err != nil {
+				return err
+			}
+		case cached_proto.AnswerEventType_ANSWER_EVENT_TYPE_USAGE:
+			value := event.GetUsage()
+			if value == nil {
+				continue
+			}
+			if err := s.newApp().sendTokenUsage(stream, requestID, streamTokenUsage{Source: sourceName(event.GetSource()), PromptTokens: int(value.PromptTokens), CompletionTokens: int(value.CompletionTokens), TotalTokens: int(value.TotalTokens), SavedTokens: int(value.SavedTokens)}); err != nil {
+				return err
+			}
+		case cached_proto.AnswerEventType_ANSWER_EVENT_TYPE_ERROR:
+			value := event.GetError()
+			if value != nil {
+				return fmt.Errorf("cached-api[%s/%s]: %s", value.Stage, value.Code, value.Message)
+			}
+			return fmt.Errorf("cached-api返回空错误")
+		case cached_proto.AnswerEventType_ANSWER_EVENT_TYPE_DONE:
+			if !sentStart {
+				if err := stream.Send(s.newApp().buildChatCompletionStreamResponse(requestID, "", "", object)); err != nil {
+					return err
+				}
+			}
+			if event.GetSource() != cached_proto.AnswerSource_ANSWER_SOURCE_NONE {
+				s.busMetrics.QuestionsTotalCounter.Inc()
+			}
+			return stream.Send(s.newApp().buildChatCompletionStreamResponse(requestID, "", "stop", object))
+		}
+	}
+}
+
+func sourceName(source cached_proto.AnswerSource) string {
+	if source == cached_proto.AnswerSource_ANSWER_SOURCE_CACHE {
+		return "cache"
+	}
+	if source == cached_proto.AnswerSource_ANSWER_SOURCE_LLM {
+		return "llm"
+	}
+	return "none"
 }
 
 // 向量后端查找相似问题，超过0.7时从从库读取回答。

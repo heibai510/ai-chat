@@ -2,7 +2,10 @@ module ai-chat-service
 
 go 1.20
 
+replace cached-api => ../cached-api
+
 require (
+	cached-api v0.0.0
 	github.com/golang/protobuf v1.5.4
 	github.com/google/uuid v1.6.0
 	github.com/prometheus/client_golang v1.20.4

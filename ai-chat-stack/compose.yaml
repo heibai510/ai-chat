@@ -56,22 +56,49 @@ services:
     init: true
     restart: unless-stopped
 
-  chat-service:
-    image: ai-chat/chat-service:local
+  cached-api:
+    image: ai-chat/cached-api:local
     build:
-      context: ../ai-chat-service
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: cached-api/Dockerfile
       network: host
     network_mode: host
     volumes:
-      - ../ai-chat-service/config.yaml:/app/config.yaml:ro
+      - ../cached-api/config.yaml:/app/config.yaml:ro
     depends_on:
       embedding-service:
         condition: service_healthy
       tokenizer:
         condition: service_started
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - -O
+        - "-"
+        - "http://127.0.0.1:8081/health"
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    init: true
+    restart: unless-stopped
+
+  chat-service:
+    image: ai-chat/chat-service:local
+    build:
+      context: ..
+      dockerfile: ai-chat-service/Dockerfile
+      network: host
+    network_mode: host
+    volumes:
+      - ../ai-chat-service/config.yaml:/app/config.yaml:ro
+    depends_on:
       sensitive-filter:
         condition: service_started
+      cached-api:
+        condition: service_healthy
     init: true
     restart: unless-stopped
 

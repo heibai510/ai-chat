@@ -1,0 +1,52 @@
+syntax = "proto3";
+
+package cached_api.zvoice.com;
+option go_package = "cached-api/proto";
+
+enum AnswerEventType {
+  ANSWER_EVENT_TYPE_UNSPECIFIED = 0;
+  ANSWER_EVENT_TYPE_CONTENT = 1;
+  ANSWER_EVENT_TYPE_USAGE = 2;
+  ANSWER_EVENT_TYPE_ERROR = 3;
+  ANSWER_EVENT_TYPE_DONE = 4;
+}
+
+enum AnswerSource {
+  ANSWER_SOURCE_UNSPECIFIED = 0;
+  ANSWER_SOURCE_CACHE = 1;
+  ANSWER_SOURCE_LLM = 2;
+  ANSWER_SOURCE_NONE = 3;
+}
+
+message AnswerRequest {
+  string request_id = 1;
+  string domain = 2;
+  string question = 3;
+  string semantic_query = 4;
+}
+
+message TokenUsage {
+  int32 prompt_tokens = 1;
+  int32 completion_tokens = 2;
+  int32 total_tokens = 3;
+  int32 saved_tokens = 4;
+}
+
+message ErrorDetail {
+  string code = 1;
+  string message = 2;
+  string stage = 3;
+  bool retryable = 4;
+}
+
+message AnswerEvent {
+  AnswerEventType type = 1;
+  string content = 2;
+  AnswerSource source = 3;
+  TokenUsage usage = 4;
+  ErrorDetail error = 5;
+}
+
+service Answer {
+  rpc AnswerStream(AnswerRequest) returns (stream AnswerEvent);
+}
