@@ -15,8 +15,8 @@ type semanticAliasRule struct {
 	pattern   *regexp.Regexp
 }
 
-// semanticNormalizer负责在生成Embedding之前统一领域术语。
-// 它不会改变KVStore中保存的原始问题key。
+// semanticNormalizer负责在请求cached-api之前统一领域术语。
+// 原始问题仍用于展示，归一化结果用于下游语义检索。
 type semanticNormalizer struct {
 	enabled bool
 	rules   []semanticAliasRule
@@ -69,7 +69,7 @@ func newSemanticNormalizer(cnf config.SemanticNormalizationConfig) *semanticNorm
 	return normalizer
 }
 
-// Normalize返回生成向量时使用的问题文本。
+// Normalize返回发送给cached-api进行问答检索的问题文本。
 // 禁用归一化时原样返回，启用时替换别名并压缩多余空白。
 func (normalizer *semanticNormalizer) Normalize(question string) string {
 	if normalizer == nil || !normalizer.enabled {

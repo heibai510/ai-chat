@@ -2,78 +2,24 @@ server:
   ip: 0.0.0.0
   port: 50055
   accessToken: "me256487ang1chubdpdialoud22sev1ozhoguumyqca"
+
 log:
   # panic,fatal,error,warn,warning,info,debug,trace
   level: "info"
   logPath: "runtime/logs/app.log"
-chat:
-  # openai key
-  api_key: "sk-83b9f150e9ec45b9886dcbe6e097eab6"
-  # openai 接口地址
-  base_url: "https://api.deepseek.com"
-  # 使用的训练模型
-  model: "deepseek-flash"
-  # 单次请求的上下文总长度,包括：请求消息+响应消息
-  max_tokens: 32768
-  # 表示语言模型输出的随机性和创造性
-  # 取值范围 0 ~ 1，值越大随机性越高
-  temperature: 0.8
-  # 用于生成文本时控制选词的随机程度
-  # 即下一个预测单词考虑的概率范围
-  # 取值范围0 ~ 1
-  top_p: 0.9
-  # 存在惩罚，用于生成文本时控制重复使用单词的程度
-  # 取值范围 0 ~ 1 ，0表示不惩罚，1表示禁止重复
-  presence_penalty: 0.8
-  # 用于控制模型生成回复时重复单词出现的频率
-  # 取值范围 0~1，值越大表示回复时会更注重避免使用已经出现的单词
-  frequency_penalty: 0.5
-  # AI助手特征描述
-  bot_desc: "你是一个AI助手，我需要你模拟一名资深的软件工程师来回答我的问题"
-  # 单次请求，保留的响应tokens数量
-  min_response_tokens: 16384
 
-# 回答提供方只允许手动选择：remote使用独立cached-api，legacy使用本进程旧链路。
+# AI-chat只有cached-api一条回答路径；连接失败时直接返回错误，不再本地回退。
 answer_provider:
-  type: "remote"
   address: "127.0.0.1:50056"
   access_token: "cached-api-local-access-token"
   default_domain: "programming"
-redis:
-  host: "127.0.0.1"
-  port: 6379
-  pwd: ""
-cache:
-  # 本地环境改用 KVStore
-  type: "kvstore"
-kvstore:
-  write_host: "127.0.0.1"
-  write_port: 12000
-  read_host: "127.0.0.1"
-  read_port: 12001
-  pool_size: 8
-  dial_timeout_ms: 1000
-  read_timeout_ms: 2000
-  write_timeout_ms: 2000
-  pool_wait_timeout_ms: 1000
+
 dependOn:
   sensitive:
-    address: "localhost:50053"      #gRPC服务器地址
+    address: "localhost:50053"
     accessToken: "ang1chubdev1ozhome256487d22sapguuv1ozhom"
-  tokenizer:
-    address: "http://127.0.0.1:3002"  #token计算服务
-embedding:
-  url: "http://127.0.0.1:8000"    #文本向量生成服务
-  model: "BAAI/bge-small-zh-v1.5"
-  dimension: 512
-  timeout_ms: 3000
 
-semantic_search:      #语义缓存检索
-  enabled: true       #开启语义缓存，关闭后不会生成问题向量，也不会执行VSEARCH
-  score_threshold: 0.70   #相似度必须大于0.7，才读取历史回答
-
-# 生成Embedding之前进行领域术语归一化。
-# 归一化结果只用于生成向量，KVStore中的问答key仍保留用户原始问题。
+# AI-chat仍负责领域术语归一化，同时把原问题和归一化问题发送给cached-api。
 semantic_normalization:
   enabled: true
   groups:
