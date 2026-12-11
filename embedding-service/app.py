@@ -2,11 +2,9 @@ import os
 import time
 import threading
 from contextlib import asynccontextmanager
-from typing import Literal
-
 import torch
 from fastapi import FastAPI, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sentence_transformers import SentenceTransformer
 
 
@@ -21,21 +19,15 @@ VECTOR_DIMENSION = 512
 MAX_BATCH_SIZE = 32
 MAX_TEXT_BYTES = 8192
 
-# BGE检索模型建议只给查询文本增加检索指令；
-# 历史问题作为候选文档时保持原文。
-QUERY_PREFIX = "为这个句子生成表示以用于检索相关文章："
-
 # 当前虚拟机内存和CPU有限，只允许一个推理请求同时执行。
 # 这样可以避免多个请求同时进入PyTorch导致内存和CPU瞬间升高。
 MODEL_LOCK = threading.Lock()
 
 
 class EmbedRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     # 一次最多处理32条文本，避免单个请求占用过多内存。
     texts: list[str] = Field(min_length=1, max_length=MAX_BATCH_SIZE)
-
-    # query表示当前待搜索的问题；document表示要建立索引的历史问题。
-    type: Literal["query", "document"] = "document"
 
 
 class EmbedResponse(BaseModel):
@@ -126,10 +118,8 @@ def embed(payload: EmbedRequest, request: Request):
                 ),
             )
 
-        if payload.type == "query":
-            prepared_texts.append(QUERY_PREFIX + text)
-        else:
-            prepared_texts.append(text)
+        # 查询和写入统一按原文编码，同一个向量可复用于检索和写缓存。
+        prepared_texts.append(text)
 
     started = time.perf_counter()
 

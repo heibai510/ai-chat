@@ -52,12 +52,14 @@ func (s *Service) AnswerStream(in *proto.AnswerRequest, stream proto.Answer_Answ
 		return s.sendError(stream, requestID, domain, "validate", "EMPTY_QUESTION", "问题不能为空", false)
 	}
 	fields := logrus.Fields{"request_id": requestID, "domain": domain}
+	var vector []float32
+	var err error
 
 	// 缓存链路任一阶段失败都只记录并降级，不阻断大模型回答。
 	if s.conf.SemanticSearch.Enabled {
 		start := time.Now()
-		vector, err := s.embedder.Embed(stream.Context(), semantic, "query")
-		s.observe(fields, "embedding_query", start, err)
+		vector, err = s.embedder.Embed(stream.Context(), semantic)
+		s.observe(fields, "embedding", start, err)
 		if err == nil {
 			start = time.Now()
 			result, lookupErr := s.cache.Lookup(stream.Context(), vector)
@@ -80,10 +82,10 @@ func (s *Service) AnswerStream(in *proto.AnswerRequest, stream proto.Answer_Answ
 			}
 		}
 	}
-	return s.answerFromLLM(stream, requestID, domain, question, semantic, fields)
+	return s.answerFromLLM(stream, requestID, domain, question, fields, vector)
 }
 
-func (s *Service) answerFromLLM(stream proto.Answer_AnswerStreamServer, requestID, domain, question, semanticQuery string, fields logrus.Fields) error {
+func (s *Service) answerFromLLM(stream proto.Answer_AnswerStreamServer, requestID, domain, question string, fields logrus.Fields, vector []float32) error {
 	req, promptTokens, err := s.buildRequest(stream.Context(), question)
 	if err != nil {
 		return s.sendError(stream, requestID, domain, "tokenizer", "PROMPT_BUILD_FAILED", err.Error(), true)
@@ -133,9 +135,11 @@ func (s *Service) answerFromLLM(stream proto.Answer_AnswerStreamServer, requestI
 		return err
 	}
 	s.metrics.Requests.WithLabelValues("llm", domain).Inc()
-	// 按已确认方案保留现有的“每次回答启动一个goroutine”写缓存方式。
-	s.observe(fields, "set_enqueue", time.Now(), nil)
-	go s.save(requestID, domain, question, semanticQuery, text)
+	// 复用查询阶段已生成的向量，避免同一请求重复调用 Embedding。
+	if len(vector) > 0 {
+		s.observe(fields, "set_enqueue", time.Now(), nil)
+		go s.save(requestID, domain, question, text, vector)
+	}
 	s.logger.WithFields(fields).WithField("source", "llm").Info("cached-api请求完成")
 	return stream.Send(&proto.AnswerEvent{Type: proto.AnswerEventType_ANSWER_EVENT_TYPE_DONE, Source: proto.AnswerSource_ANSWER_SOURCE_LLM})
 }
@@ -179,16 +183,10 @@ func (s *Service) estimate(ctx context.Context, question, answer string) (int, i
 	return p, c
 }
 
-func (s *Service) save(requestID, domain, question, semanticQuery, answer string) {
+func (s *Service) save(requestID, domain, question, answer string, vector []float32) {
 	fields := logrus.Fields{"request_id": requestID, "domain": domain}
 	start := time.Now()
-	vector, err := s.embedder.Embed(context.Background(), semanticQuery, "document")
-	s.observe(fields, "embedding_document", start, err)
-	if err != nil {
-		return
-	}
-	start = time.Now()
-	err = s.cache.Put(context.Background(), question, answer, vector)
+	err := s.cache.Put(context.Background(), question, answer, vector)
 	s.observe(fields, "set", start, err)
 }
 

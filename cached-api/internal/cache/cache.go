@@ -31,7 +31,7 @@ type SemanticCache interface {
 }
 
 type Embedder interface {
-	Embed(context.Context, string, string) ([]float32, error)
+	Embed(context.Context, string) ([]float32, error)
 }
 
 type kvstoreCache struct{ read, write *kvstore.Pool }
@@ -88,8 +88,8 @@ func NewEmbedder(c *config.Config) Embedder {
 		client: &http.Client{Timeout: ms(c.Embedding.TimeoutMS, 3*time.Second)}}
 }
 
-func (e *HTTPEmbedder) Embed(ctx context.Context, text, kind string) ([]float32, error) {
-	payload, _ := json.Marshal(map[string]interface{}{"texts": []string{text}, "type": kind})
+func (e *HTTPEmbedder) Embed(ctx context.Context, text string) ([]float32, error) {
+	payload, _ := json.Marshal(map[string]interface{}{"texts": []string{text}})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.url, bytes.NewReader(payload))
 	if err != nil {
 		return nil, err

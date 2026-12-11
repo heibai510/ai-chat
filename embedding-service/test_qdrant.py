@@ -47,7 +47,6 @@ with httpx.Client(timeout=60.0, trust_env=False) as client:
         f"{EMBEDDING_URL}/embed",
         json={
             "texts": [record["question"] for record in records],
-            "type": "document",
         },
     )
     require_ok(embed_response, "document embedding")
@@ -109,7 +108,6 @@ with httpx.Client(timeout=60.0, trust_env=False) as client:
         f"{EMBEDDING_URL}/embed",
         json={
             "texts": [query_text],
-            "type": "query",
         },
     )
     require_ok(query_embed_response, "query embedding")

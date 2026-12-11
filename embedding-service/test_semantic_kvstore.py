@@ -105,7 +105,6 @@ with httpx.Client(timeout=30.0, trust_env=False) as client:
         f"{EMBEDDING_URL}/embed",
         json={
             "texts": [query_text],
-            "type": "query",
         },
     )
     require_http_ok(embedding_response, "query embedding")
