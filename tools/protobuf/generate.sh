@@ -33,4 +33,8 @@ cp proto/chat.proto "$BACKEND_PROTO_DIR/chat.proto"
 cp proto/chat.pb.go "$BACKEND_PROTO_DIR/chat.pb.go"
 cp proto/chat_grpc.pb.go "$BACKEND_PROTO_DIR/chat_grpc.pb.go"
 
+cd /work/cached-api
+protoc --go_out=. --go_opt=paths=source_relative \
+    --go-grpc_out=. --go-grpc_opt=paths=source_relative proto/answer.proto
+
 echo "Protobuf 代码生成完成"

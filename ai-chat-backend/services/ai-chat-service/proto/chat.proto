@@ -6,6 +6,7 @@ message ChatCompletionRequest {
   string message = 1 [json_name = "message"];
 
   // 防止未来错误复用已经删除的字段编号和名称。
+  optional bool thinking_enabled = 6;
   reserved 2, 3, 4, 5;
   reserved "id", "pid", "enableContext", "chatParam";
 }

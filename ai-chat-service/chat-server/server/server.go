@@ -126,7 +126,7 @@ func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stre
 // chatCompletionRemote把cached-api事件还原为现有Backend兼容的非流式响应。
 func (s *chatService) chatCompletionRemote(ctx context.Context, in *proto.ChatCompletionRequest) (*proto.ChatCompletionResponse, error) {
 	requestID := uuid.NewString()
-	remote, err := s.answerClient.AnswerStream(ctx, requestID, "", in.Message, s.normalizer.Normalize(in.Message))
+	remote, err := s.answerClient.AnswerStream(ctx, requestID, "", in.Message, s.normalizer.Normalize(in.Message), in.ThinkingEnabled)
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +174,7 @@ func (s *chatService) chatCompletionStreamRemote(in *proto.ChatCompletionRequest
 	normalizeStart := time.Now()
 	semantic := s.normalizer.Normalize(in.Message)
 	timing.record("文本归一化", time.Since(normalizeStart))
-	remote, err := s.answerClient.AnswerStream(ctx, requestID, "", in.Message, semantic)
+	remote, err := s.answerClient.AnswerStream(ctx, requestID, "", in.Message, semantic, in.ThinkingEnabled)
 	if err != nil {
 		s.busMetrics.ErrQuestionsTotalCounter.Inc()
 		return err
@@ -203,8 +203,12 @@ func (s *chatService) chatCompletionStreamRemote(in *proto.ChatCompletionRequest
 	var batch textBatch
 	defer batch.stop()
 	var firstBatch time.Time
+	reasoning := false
 	sentBody := false
 	send := func(text string) error {
+		if reasoning {
+			return stream.Send(s.newApp().buildChatCompletionStreamResponse(requestID, text, "", "chat.completion.reasoning"))
+		}
 		if !sentBody && !firstBatch.IsZero() {
 			timing.record("首次聚合等待", time.Since(firstBatch))
 			sentBody = true
@@ -224,11 +228,13 @@ func (s *chatService) chatCompletionStreamRemote(in *proto.ChatCompletionRequest
 		case item = <-events:
 		}
 		event, recvErr := item.event, item.err
-		if recvErr != nil || event.GetType() != cached_proto.AnswerEventType_ANSWER_EVENT_TYPE_CONTENT {
+		nextReasoning := event.GetType() == cached_proto.AnswerEventType_ANSWER_EVENT_TYPE_REASONING
+		if recvErr != nil || reasoning != nextReasoning || (!nextReasoning && event.GetType() != cached_proto.AnswerEventType_ANSWER_EVENT_TYPE_CONTENT) {
 			if err := batch.flush(send); err != nil {
 				return err
 			}
 		}
+		reasoning = nextReasoning
 		if recvErr == io.EOF {
 			return fmt.Errorf("cached-api流结束前没有DONE事件")
 		}
@@ -239,15 +245,18 @@ func (s *chatService) chatCompletionStreamRemote(in *proto.ChatCompletionRequest
 			object = responseObjectCache
 		}
 		switch event.GetType() {
-		case cached_proto.AnswerEventType_ANSWER_EVENT_TYPE_CONTENT:
+		case cached_proto.AnswerEventType_ANSWER_EVENT_TYPE_CONTENT, cached_proto.AnswerEventType_ANSWER_EVENT_TYPE_REASONING:
 			if !sentStart {
-				timing.record("问答服务收到首段正文", time.Since(timing.start))
+				if reasoning {
+					timing.record("问答服务收到首段思考", time.Since(timing.start))
+				}
 				if err := stream.Send(s.newApp().buildChatCompletionStreamResponse(requestID, "", "", object)); err != nil {
 					return err
 				}
 				sentStart = true
 			}
-			if firstBatch.IsZero() && event.GetContent() != "" {
+			if !reasoning && firstBatch.IsZero() && event.GetContent() != "" {
+				timing.record("问答服务收到首段正文", time.Since(timing.start))
 				firstBatch = time.Now()
 			}
 			if err := batch.add(event.GetContent(), send); err != nil {

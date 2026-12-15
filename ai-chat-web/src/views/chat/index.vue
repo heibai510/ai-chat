@@ -5,9 +5,11 @@ import { useRoute } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { NAutoComplete, NButton, NInput, useDialog, useMessage } from 'naive-ui'
 import html2canvas from 'html2canvas'
+import ThinkingPanel from './components/ThinkingPanel.vue'
 import { Message } from './components'
 import { useScroll } from './hooks/useScroll'
 import { useChat } from './hooks/useChat'
+import { thinkingEnabled, toggleThinking } from './hooks/thinkingPreference'
 import { useCopyCode } from './hooks/useCopyCode'
 import HeaderComponent from './components/Header/index.vue'
 import { HoverButton, SvgIcon } from '@/components/common'
@@ -52,6 +54,8 @@ const sessionTokenStats = computed(() => {
 
 const prompt = ref<string>('')
 const loading = ref<boolean>(false)
+// 思考文本只在当前页面内存中保留，不写入 Pinia 的本地聊天历史。
+const thoughts = ref<Record<number, string>>({})
 const activeResponseIndex = ref<number | null>(null)
 const inputRef = ref<Ref | null>(null)
 
@@ -76,6 +80,10 @@ function formatToken(value: number) {
 }
 
 function applyStreamEvent(index: number, message: string, data: Chat.StreamEvent) {
+  if (data.type === 'reasoning') {
+    thoughts.value[index] = (thoughts.value[index] ?? '') + (data.delta ?? '')
+    return
+  }
   const current = getChatByUuidAndIndex(+uuid, index)
   const base = {
     dateTime: new Date().toLocaleString(),
@@ -110,10 +118,12 @@ function applyStreamEvent(index: number, message: string, data: Chat.StreamEvent
 }
 
 async function fetchStreamIntoChat(message: string, index: number, shouldScroll: boolean) {
+  delete thoughts.value[index]
   let consumed = 0
   let pending = ''
   await fetchChatAPIProcess<Chat.StreamEvent>({
     prompt: message,
+    thinkingEnabled: thinkingEnabled.value,
     signal: controller.signal,
     onDownloadProgress: ({ event }) => {
       const xhr = event.target
@@ -361,6 +371,12 @@ function handleDelete(index: number) {
     positiveText: t('common.yes'),
     negativeText: t('common.no'),
     onPositiveClick: () => {
+      const shifted: Record<number, string> = {}
+      for (const [key, value] of Object.entries(thoughts.value)) {
+        if (+key !== index)
+          shifted[+key > index ? +key - 1 : +key] = value
+      }
+      thoughts.value = shifted
       chatStore.deleteChatByUuid(+uuid, index)
     },
   })
@@ -376,6 +392,7 @@ function handleClear() {
     positiveText: t('common.yes'),
     negativeText: t('common.no'),
     onPositiveClick: () => {
+      thoughts.value = {}
       chatStore.clearChatByUuid(+uuid)
     },
   })
@@ -543,9 +560,15 @@ onUnmounted(() => {
           </template>
           <template v-else>
             <div class="pb-[17px]">
-              <Message
-                v-for="(item, index) of dataSources"
-                :key="index"
+              <template v-for="(item, index) of dataSources" :key="index">
+                <ThinkingPanel
+                  v-if="thoughts[index]"
+                  :text="thoughts[index]"
+                  :active="!!item.loading && !item.text"
+                  :stopped="item.source === 'stopped' || !!item.error"
+                />
+                <Message
+                v-show="!thoughts[index] || !!item.text || !item.loading"
                 :show-time="index === 0 || item.inversion"
                 :date-time="item.dateTime"
                 :text="item.text"
@@ -555,7 +578,8 @@ onUnmounted(() => {
                 :source="item.source"
                 @regenerate="onRegenerate(index)"
                 @delete="handleDelete(index)"
-              />
+                />
+              </template>
             </div>
           </template>
         </div>
@@ -593,6 +617,18 @@ onUnmounted(() => {
                 />
               </template>
             </NAutoComplete>
+            <button
+              type="button"
+              class="thinking-toggle absolute bottom-2 left-3 z-10 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 disabled:cursor-not-allowed"
+              aria-label="深度思考"
+              :aria-pressed="thinkingEnabled"
+              :disabled="loading"
+              :title="thinkingEnabled ? '已开启深度思考，点击关闭' : '已关闭深度思考，点击开启'"
+              @click="toggleThinking"
+            >
+              <SvgIcon icon="ri:lightbulb-line" class="text-sm" />
+              深度思考
+            </button>
             <NButton
               :type="loading ? 'error' : 'primary'"
               :disabled="loading ? false : buttonDisabled"
@@ -614,6 +650,15 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.thinking-toggle {
+  color: #1e4b90;
+  background-color: #e0efff;
+}
+.thinking-toggle[aria-pressed="true"] {
+  color: #fff;
+  background-color: #1d4ed8;
+}
+
 .chat-input :deep(.n-input) {
   border-color: #dbeafe;
   border-radius: 1.25rem;

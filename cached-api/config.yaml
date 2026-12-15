@@ -13,6 +13,8 @@ chat:
   api_key: "sk-83b9f150e9ec45b9886dcbe6e097eab6"
   base_url: "https://api.deepseek.com"
   model: "deepseek-flash"
+  thinking_enabled: false  # 网页未指定时使用的默认值
+  reasoning_effort: "high"  # low / high / max，仅开启思考时发送
   max_tokens: 32768
   temperature: 0.8
   top_p: 0.9

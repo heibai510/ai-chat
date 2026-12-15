@@ -24,7 +24,7 @@ declare namespace Chat {
 		chat: { uuid: number; data: Chat[] }[]
 	}
 
-	type StreamEventType = 'start' | 'delta' | 'usage' | 'done'
+	type StreamEventType = 'start' | 'reasoning' | 'delta' | 'usage' | 'done'
 
 	interface StreamEvent {
 		type: StreamEventType

@@ -45,7 +45,8 @@ type ChatService struct { //这个结构体是backend中聊天控制器的运行
 // ChatMessageRequest 是网页调用聊天接口时唯一需要提交的业务字段。
 // 模型、上下文长度等生成参数统一由 chat-service 的配置文件管理。
 type ChatMessageRequest struct {
-	Prompt string `json:"prompt"`
+	Prompt          string `json:"prompt"`
+	ThinkingEnabled *bool  `json:"thinkingEnabled"`
 }
 
 // ChatStreamEvent 是 HTTP NDJSON 流的一帧。正文只发送增量 delta，全文由前端累积，
@@ -113,7 +114,7 @@ func (chat *ChatService) ChatProcess(ctx *gin.Context) {
 		chat.config.DependOn.AiChatService.AccessToken,
 	)
 	ctx1 = metadata.AppendToOutgoingContext(ctx1, "x-request-id", responseID)
-	in := &ai_chat_service_proto.ChatCompletionRequest{Message: payload.Prompt}
+	in := &ai_chat_service_proto.ChatCompletionRequest{Message: payload.Prompt, ThinkingEnabled: payload.ThinkingEnabled}
 	aiChatServiceClient := ai_chat_service_proto.NewChatClient(conn)
 	stream, err := aiChatServiceClient.ChatCompletionStream(ctx1, in)
 	if err != nil {
@@ -180,6 +181,16 @@ func (chat *ChatService) ChatProcess(ctx *gin.Context) {
 		}
 		choice := rsp.Choices[0]
 		if content := choice.Delta.Content; content != "" {
+			if rsp.Object == "chat.completion.reasoning" {
+				if _, ok := summary["后端首次思考毫秒"]; !ok {
+					summary["后端首次思考毫秒"] = float64(time.Since(requestStart).Microseconds()) / 1000
+				}
+				if err := writeStreamEvent(ctx, ChatStreamEvent{Type: "reasoning", ID: responseID, Delta: content}); err != nil {
+					chat.log.Error(err)
+					return
+				}
+				continue
+			}
 			if err := writeStreamEvent(ctx, ChatStreamEvent{Type: "delta", ID: responseID, Delta: content}); err != nil {
 				chat.log.Error(err)
 				return

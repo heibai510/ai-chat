@@ -32,10 +32,10 @@ func New(conf *config.Config) (*Client, error) {
 
 func (c *Client) Close() error { return c.connection.Close() }
 
-func (c *Client) AnswerStream(ctx context.Context, requestID, domain, question, semanticQuery string) (cached_proto.Answer_AnswerStreamClient, error) {
+func (c *Client) AnswerStream(ctx context.Context, requestID, domain, question, semanticQuery string, thinking *bool) (cached_proto.Answer_AnswerStreamClient, error) {
 	if domain == "" {
 		domain = c.defaultDomain
 	}
 	ctx = services.AppendBearerTokenToContext(ctx, c.accessToken)
-	return c.api.AnswerStream(ctx, &cached_proto.AnswerRequest{RequestId: requestID, Domain: domain, Question: question, SemanticQuery: semanticQuery})
+	return c.api.AnswerStream(ctx, &cached_proto.AnswerRequest{RequestId: requestID, Domain: domain, Question: question, SemanticQuery: semanticQuery, ThinkingEnabled: thinking})
 }

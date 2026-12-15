@@ -93,10 +93,15 @@ func (s *Service) AnswerStream(in *proto.AnswerRequest, stream proto.Answer_Answ
 		}
 	}
 	summary["调用路径"] = "大模型"
-	return s.answerFromLLM(stream, requestID, domain, question, fields, summary, vector)
+	thinking := s.conf.Chat.ThinkingEnabled
+	if in.ThinkingEnabled != nil {
+		thinking = in.GetThinkingEnabled()
+	}
+	summary["深度思考"] = thinking
+	return s.answerFromLLM(stream, requestID, domain, question, fields, summary, vector, thinking)
 }
 
-func (s *Service) answerFromLLM(stream proto.Answer_AnswerStreamServer, requestID, domain, question string, fields, summary logrus.Fields, vector []float32) error {
+func (s *Service) answerFromLLM(stream proto.Answer_AnswerStreamServer, requestID, domain, question string, fields, summary logrus.Fields, vector []float32, thinking bool) error {
 	tokenStart := time.Now()
 	req, promptTokens, err := s.buildRequest(stream.Context(), question)
 	summary[stageName("tokenizer_prompt")+"毫秒"] = s.observe(fields, "tokenizer_prompt", tokenStart, err)
@@ -112,7 +117,6 @@ func (s *Service) answerFromLLM(stream proto.Answer_AnswerStreamServer, requestI
 		defer trace.profile.report()
 	}
 	clientConf.HTTPClient.Transport = trace
-	client := openai.NewClientWithConfig(clientConf)
 	var stats bodyStats
 	defer func() {
 		trace.mu.Lock()
@@ -124,7 +128,7 @@ func (s *Service) answerFromLLM(stream proto.Answer_AnswerStreamServer, requestI
 			summary[k] = v
 		}
 	}()
-	response, err := client.CreateChatCompletionStream(stream.Context(), req)
+	response, err := openDeepSeek(stream.Context(), s.conf, clientConf.HTTPClient, req, thinking)
 	if err != nil {
 		s.observe(fields, "llm_connect", start, err)
 		return s.sendError(stream, requestID, domain, "llm", "LLM_UNAVAILABLE", err.Error(), true)
@@ -132,6 +136,8 @@ func (s *Service) answerFromLLM(stream proto.Answer_AnswerStreamServer, requestI
 	defer response.Close()
 	first, firstContent := true, true
 	var answer strings.Builder
+	var usage deepSeekEvent
+	var reasoningBytes int
 	for {
 		chunk, recvErr := response.Recv()
 		if errors.Is(recvErr, io.EOF) {
@@ -142,6 +148,9 @@ func (s *Service) answerFromLLM(stream proto.Answer_AnswerStreamServer, requestI
 			return s.sendError(stream, requestID, domain, "llm", "LLM_STREAM_FAILED", recvErr.Error(), true)
 		}
 		received := time.Now()
+		if chunk.Usage != nil {
+			usage.Usage = chunk.Usage
+		}
 		content := ""
 		if len(chunk.Choices) > 0 {
 			content = chunk.Choices[0].Delta.Content
@@ -150,6 +159,14 @@ func (s *Service) answerFromLLM(stream proto.Answer_AnswerStreamServer, requestI
 		if first {
 			summary[stageName("llm_first_byte")+"毫秒"] = s.observe(fields, "llm_first_byte", start, nil)
 			first = false
+		}
+		if thinking && len(chunk.Choices) > 0 {
+			if r := chunk.Choices[0].Delta.Reasoning; r != "" {
+				reasoningBytes += len(r)
+				if err := stream.Send(&proto.AnswerEvent{Type: proto.AnswerEventType_ANSWER_EVENT_TYPE_REASONING, Source: proto.AnswerSource_ANSWER_SOURCE_LLM, Content: r}); err != nil {
+					return err
+				}
+			}
 		}
 		if content == "" {
 			continue
@@ -167,11 +184,23 @@ func (s *Service) answerFromLLM(stream proto.Answer_AnswerStreamServer, requestI
 	summary[stageName("llm_total")+"毫秒"] = s.observe(fields, "llm_total", start, nil)
 	s.logger.WithFields(fields).WithFields(stats.fields()).Info("模型正文接收完成")
 	text := answer.String()
-	tokenStart = time.Now()
-	completionTokens, err := s.tokenizer.Count(stream.Context(), openai.ChatCompletionMessage{Role: openai.ChatMessageRoleAssistant, Content: text}, s.conf.Chat.Model)
-	summary[stageName("tokenizer_completion")+"毫秒"] = s.observe(fields, "tokenizer_completion", tokenStart, err)
-	if err != nil {
-		return s.sendError(stream, requestID, domain, "tokenizer", "TOKEN_COUNT_FAILED", err.Error(), true)
+	if text == "" {
+		return s.sendError(stream, requestID, domain, "llm", "EMPTY_RESPONSE", "模型未返回正文", true)
+	}
+	summary["转发思考字节数"] = reasoningBytes
+	completionTokens, totalTokens := 0, 0
+	if u := usage.Usage; u != nil && u.Total > 0 {
+		promptTokens, completionTokens, totalTokens = u.Prompt, u.Completion, u.Total
+		summary["用量来源"] = "模型"
+	} else {
+		summary["用量来源"] = "本地估算"
+		tokenStart = time.Now()
+		completionTokens, err = s.tokenizer.Count(stream.Context(), openai.ChatCompletionMessage{Role: openai.ChatMessageRoleAssistant, Content: text}, s.conf.Chat.Model)
+		summary[stageName("tokenizer_completion")+"毫秒"] = s.observe(fields, "tokenizer_completion", tokenStart, err)
+		if err != nil {
+			return s.sendError(stream, requestID, domain, "tokenizer", "TOKEN_COUNT_FAILED", err.Error(), true)
+		}
+		totalTokens = promptTokens + completionTokens
 	}
 	summary["回答来源"] = "大模型"
 	summary["回答Token数"] = completionTokens
@@ -179,7 +208,7 @@ func (s *Service) answerFromLLM(stream proto.Answer_AnswerStreamServer, requestI
 		summary["平均输出Token每秒"] = math.Round(float64(completionTokens)*1000/total.Seconds()) / 1000
 	}
 	if err := stream.Send(&proto.AnswerEvent{Type: proto.AnswerEventType_ANSWER_EVENT_TYPE_USAGE, Source: proto.AnswerSource_ANSWER_SOURCE_LLM,
-		Usage: &proto.TokenUsage{PromptTokens: int32(promptTokens), CompletionTokens: int32(completionTokens), TotalTokens: int32(promptTokens + completionTokens)}}); err != nil {
+		Usage: &proto.TokenUsage{PromptTokens: int32(promptTokens), CompletionTokens: int32(completionTokens), TotalTokens: int32(totalTokens)}}); err != nil {
 		return err
 	}
 	s.metrics.Requests.WithLabelValues("llm", domain).Inc()

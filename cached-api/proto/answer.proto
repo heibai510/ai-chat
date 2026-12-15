@@ -9,6 +9,7 @@ enum AnswerEventType {
   ANSWER_EVENT_TYPE_USAGE = 2;
   ANSWER_EVENT_TYPE_ERROR = 3;
   ANSWER_EVENT_TYPE_DONE = 4;
+  ANSWER_EVENT_TYPE_REASONING = 5;
 }
 
 enum AnswerSource {
@@ -23,6 +24,7 @@ message AnswerRequest {
   string domain = 2;
   string question = 3;
   string semantic_query = 4;
+  optional bool thinking_enabled = 5;
 }
 
 message TokenUsage {

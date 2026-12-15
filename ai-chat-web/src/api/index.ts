@@ -3,12 +3,13 @@ import { post } from '@/utils/request'
 
 export function fetchChatAPIProcess<T = any>(params: {
   prompt: string
+  thinkingEnabled?: boolean
   signal?: GenericAbortSignal
   onDownloadProgress?: (progressEvent: AxiosProgressEvent) => void
 }) {
   return post<T>({
     url: '/chat-process',
-    data: { prompt: params.prompt },
+    data: { prompt: params.prompt, thinkingEnabled: params.thinkingEnabled },
     signal: params.signal,
     onDownloadProgress: params.onDownloadProgress,
   })

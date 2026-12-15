@@ -18,6 +18,8 @@ type Config struct {
 		SSEProfileEnabled bool   `mapstructure:"sse_profile_enabled"`
 	} `mapstructure:"log"`
 	Chat struct {
+		ThinkingEnabled   bool    `mapstructure:"thinking_enabled"`
+		ReasoningEffort   string  `mapstructure:"reasoning_effort"`
 		APIKey            string  `mapstructure:"api_key"`
 		BaseURL           string  `mapstructure:"base_url"`
 		Model             string  `mapstructure:"model"`
@@ -74,6 +76,13 @@ func Load(path string) (*Config, error) {
 	}
 	if value.SemanticSearch.Backend == "" {
 		value.SemanticSearch.Backend = "kvstore"
+	}
+	switch value.Chat.ReasoningEffort {
+	case "":
+		value.Chat.ReasoningEffort = "high"
+	case "low", "high", "max":
+	default:
+		return nil, fmt.Errorf("chat.reasoning_effort 仅支持 low、high、max")
 	}
 	return &value, nil
 }
