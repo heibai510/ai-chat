@@ -1,0 +1,4 @@
+/run/
+/progress.log
+*.zip
+/timeout.log

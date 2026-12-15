@@ -1,0 +1,18 @@
+model:
+  path: /models/bge-small-zh-v1.5
+  device: cpu
+  cpu_threads: 2
+
+request:
+  max_text_bytes: 8192
+  max_texts_per_request: 32
+
+batching:
+  enabled: true  # 关闭时每个 HTTP 请求独立串行执行原始 encode
+  scheduler: round_robin
+  max_queue_size: 64  # 等待中的文本总数，不含执行中的批次
+  buckets:
+    # 按截断后含特殊符号的 Token 数划分，上限包含边界值
+    - {name: short,  max_tokens: 64,  max_batch_size: 4}
+    - {name: medium, max_tokens: 128, max_batch_size: 2}
+    - {name: long,   max_tokens: 512, max_batch_size: 1}

@@ -42,3 +42,21 @@ __pycache__/
 
 ai-chat-backend/www/
 ai-chat-backend/www.backup-*/
+
+# Embedding 压测原始数据
+/tools/embedding-*/run/
+
+# Embedding 压测统计结果
+/tools/embedding-*/*.csv
+/tools/embedding-*/*.html
+/tools/embedding-*/*.log
+/tools/embedding-*/*.zip
+
+# Embedding 自动生成的测试报告
+/tools/embedding-*/RESULT.md
+/tools/embedding-*/tables.md
+/tools/embedding-*/*-report.md
+
+# Python 缓存
+/tools/embedding-*/__pycache__/
+/embedding-service/**/__pycache__/
