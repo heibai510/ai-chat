@@ -6,6 +6,7 @@ server:
 
 log:
   level: "info"
+  sse_profile_enabled: true
 
 chat:
   # 大模型密钥直接由本配置提供。
@@ -43,4 +44,4 @@ tokenizer:
 semantic_search:
   backend: "kvstore"
   enabled: true
-  score_threshold: 0.70
+  score_threshold: 0.90

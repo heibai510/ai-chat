@@ -10,8 +10,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/sirupsen/logrus"
+	"google.golang.org/grpc/metadata"
 	"io"
+	"os"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -61,20 +65,62 @@ func (s *chatService) ChatCompletion(ctx context.Context, in *proto.ChatCompleti
 	return s.chatCompletionRemote(ctx, in)
 }
 
+var streamLog = func() *logrus.Logger {
+	l := logrus.New()
+	l.SetOutput(os.Stdout)
+	l.SetFormatter(&logrus.TextFormatter{
+		DisableColors:   true,
+		FullTimestamp:   true,
+		TimestampFormat: "2006-01-02T15:04:05.000Z07:00",
+		FieldMap: logrus.FieldMap{
+			logrus.FieldKeyTime: "时间", logrus.FieldKeyLevel: "级别",
+			logrus.FieldKeyMsg: "消息", logrus.FieldKeyFunc: "函数", logrus.FieldKeyFile: "文件",
+		},
+	})
+	return l
+}()
+
+type streamTiming struct {
+	start  time.Time
+	id     string
+	fields logrus.Fields
+}
+
+func (t *streamTiming) record(stage string, elapsed time.Duration) {
+	ms := float64(elapsed.Microseconds()) / 1000
+	t.fields[stage+"毫秒"] = ms
+	streamLog.WithFields(logrus.Fields{"请求ID": t.id, "阶段": stage, "耗时毫秒": ms}).Info("问答服务阶段完成")
+}
+
 // ChatCompletionStream是网页聊天使用的核心接口。
 // 敏感词通过后只有cached-api一条回答路径，不再执行本地缓存或LLM回退。
-func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stream proto.Chat_ChatCompletionStreamServer) error {
+func (s *chatService) ChatCompletionStream(in *proto.ChatCompletionRequest, stream proto.Chat_ChatCompletionStreamServer) (err error) {
+	start := time.Now()
+	id := uuid.NewString()
+	if values := metadata.ValueFromIncomingContext(stream.Context(), "x-request-id"); len(values) > 0 {
+		if parsed, parseErr := uuid.Parse(values[0]); parseErr == nil {
+			id = parsed.String()
+		}
+	}
+	timing := &streamTiming{start: start, id: id, fields: logrus.Fields{"请求ID": id}}
+	defer func() {
+		timing.fields["总耗时毫秒"] = float64(time.Since(start).Microseconds()) / 1000
+		timing.fields["正常结束"] = err == nil
+		streamLog.WithFields(timing.fields).Info("问答服务耗时汇总")
+	}()
+	filterStart := time.Now()
 	app := s.newApp()
 	ok, msg, err := app.sensitive(in)
+	timing.record("敏感词检测", time.Since(filterStart))
 	if err != nil {
 		s.busMetrics.ErrQuestionsTotalCounter.Inc()
 		return err
 	}
 	if !ok {
 		s.busMetrics.SensitiveQuestionsTotalCounter.Inc()
-		return app.sendTextStream(stream, uuid.NewString(), msg, responseObjectSystem, streamTokenUsage{Source: "system"})
+		return app.sendTextStream(stream, id, msg, responseObjectSystem, streamTokenUsage{Source: "system"})
 	}
-	return s.chatCompletionStreamRemote(in, stream)
+	return s.chatCompletionStreamRemote(in, stream, timing)
 }
 
 // chatCompletionRemote把cached-api事件还原为现有Backend兼容的非流式响应。
@@ -120,18 +166,69 @@ func (s *chatService) chatCompletionRemote(ctx context.Context, in *proto.ChatCo
 	}
 }
 
-// chatCompletionStreamRemote把cached-api事件逐帧翻译为现有网页协议。
-func (s *chatService) chatCompletionStreamRemote(in *proto.ChatCompletionRequest, stream proto.Chat_ChatCompletionStreamServer) error {
-	requestID := uuid.NewString()
-	remote, err := s.answerClient.AnswerStream(stream.Context(), requestID, "", in.Message, s.normalizer.Normalize(in.Message))
+// chatCompletionStreamRemote 合并缓存和模型增量，统一控制网页正文帧大小。
+func (s *chatService) chatCompletionStreamRemote(in *proto.ChatCompletionRequest, stream proto.Chat_ChatCompletionStreamServer, timing *streamTiming) error {
+	requestID := timing.id
+	ctx, cancel := context.WithCancel(stream.Context())
+	defer cancel()
+	normalizeStart := time.Now()
+	semantic := s.normalizer.Normalize(in.Message)
+	timing.record("文本归一化", time.Since(normalizeStart))
+	remote, err := s.answerClient.AnswerStream(ctx, requestID, "", in.Message, semantic)
 	if err != nil {
 		s.busMetrics.ErrQuestionsTotalCounter.Inc()
 		return err
 	}
 	object := "chat.completion.chunk"
 	sentStart := false
+	// 仅此协程接收上游事件。发送端可在 Recv 阻塞时按时刷出尾段。
+	type result struct {
+		event *cached_proto.AnswerEvent
+		err   error
+	}
+	events := make(chan result)
+	go func() {
+		for {
+			event, err := remote.Recv()
+			select {
+			case events <- result{event, err}:
+			case <-ctx.Done():
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	var batch textBatch
+	defer batch.stop()
+	var firstBatch time.Time
+	sentBody := false
+	send := func(text string) error {
+		if !sentBody && !firstBatch.IsZero() {
+			timing.record("首次聚合等待", time.Since(firstBatch))
+			sentBody = true
+		}
+		return stream.Send(s.newApp().buildChatCompletionStreamResponse(requestID, text, "", object))
+	}
 	for {
-		event, recvErr := remote.Recv()
+		var item result
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-batch.deadline:
+			if err := batch.flush(send); err != nil {
+				return err
+			}
+			continue
+		case item = <-events:
+		}
+		event, recvErr := item.event, item.err
+		if recvErr != nil || event.GetType() != cached_proto.AnswerEventType_ANSWER_EVENT_TYPE_CONTENT {
+			if err := batch.flush(send); err != nil {
+				return err
+			}
+		}
 		if recvErr == io.EOF {
 			return fmt.Errorf("cached-api流结束前没有DONE事件")
 		}
@@ -144,12 +241,16 @@ func (s *chatService) chatCompletionStreamRemote(in *proto.ChatCompletionRequest
 		switch event.GetType() {
 		case cached_proto.AnswerEventType_ANSWER_EVENT_TYPE_CONTENT:
 			if !sentStart {
+				timing.record("问答服务收到首段正文", time.Since(timing.start))
 				if err := stream.Send(s.newApp().buildChatCompletionStreamResponse(requestID, "", "", object)); err != nil {
 					return err
 				}
 				sentStart = true
 			}
-			if err := stream.Send(s.newApp().buildChatCompletionStreamResponse(requestID, event.GetContent(), "", object)); err != nil {
+			if firstBatch.IsZero() && event.GetContent() != "" {
+				firstBatch = time.Now()
+			}
+			if err := batch.add(event.GetContent(), send); err != nil {
 				return err
 			}
 		case cached_proto.AnswerEventType_ANSWER_EVENT_TYPE_USAGE:
@@ -209,10 +310,15 @@ func (a *app) sendTextStream(stream proto.Chat_ChatCompletionStreamServer, id, t
 	if err := stream.Send(a.buildChatCompletionStreamResponse(id, "", "", object)); err != nil {
 		return err
 	}
-	for _, response := range a.buildChatCompletionStreamResponseList(id, text, object) {
-		if err := stream.Send(response); err != nil {
-			return err
-		}
+	var batch textBatch
+	send := func(delta string) error {
+		return stream.Send(a.buildChatCompletionStreamResponse(id, delta, "", object))
+	}
+	if err := batch.add(text, send); err != nil {
+		return err
+	}
+	if err := batch.flush(send); err != nil {
+		return err
 	}
 	if err := stream.Send(a.buildChatCompletionStreamResponse(id, "", "stop", object)); err != nil {
 		return err

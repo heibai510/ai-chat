@@ -9,9 +9,61 @@ import (
 	keywords_proto "ai-chat-service/services/keywords-filter/proto"
 	"context"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
+
+const maxDeltaBytes = 64
+const maxDeltaWait = 50 * time.Millisecond
+
+type textBatch struct {
+	pending  string
+	timer    *time.Timer
+	deadline <-chan time.Time
+}
+
+func (b *textBatch) stop() {
+	if b.timer != nil {
+		b.timer.Stop()
+		b.timer = nil
+		b.deadline = nil
+	}
+}
+
+func (b *textBatch) flush(send func(string) error) error {
+	b.stop()
+	if b.pending == "" {
+		return nil
+	}
+	text := b.pending
+	b.pending = ""
+	return send(text)
+}
+
+// 按 UTF-8 字节数切分。计时从首个待发字符开始，后续增量不重置计时。
+func (b *textBatch) add(text string, send func(string) error) error {
+	for len(text) > 0 {
+		n := maxDeltaBytes - len(b.pending)
+		if n > len(text) {
+			n = len(text)
+		}
+		for n > 0 && n < len(text) && !utf8.RuneStart(text[n]) {
+			n--
+		}
+		b.pending += text[:n]
+		text = text[n:]
+		if len(text) > 0 || len(b.pending) == maxDeltaBytes {
+			if err := b.flush(send); err != nil {
+				return err
+			}
+		} else if b.timer == nil {
+			b.timer = time.NewTimer(maxDeltaWait)
+			b.deadline = b.timer.C
+		}
+	}
+	return nil
+}
 
 const responseModel = "cached-api"
 
@@ -55,14 +107,6 @@ func (a *app) buildChatCompletionStreamResponse(id, delta, finishReason, object 
 			FinishReason: finishReason,
 		}},
 	}
-}
-
-func (a *app) buildChatCompletionStreamResponseList(id, msg, object string) []*proto.ChatCompletionStreamResponse {
-	list := make([]*proto.ChatCompletionStreamResponse, 0, len([]rune(msg)))
-	for _, delta := range msg {
-		list = append(list, a.buildChatCompletionStreamResponse(id, string(delta), "", object))
-	}
-	return list
 }
 
 func (a *app) sensitive(in *proto.ChatCompletionRequest) (ok bool, msg string, err error) {

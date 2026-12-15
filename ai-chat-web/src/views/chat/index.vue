@@ -75,6 +75,70 @@ function formatToken(value: number) {
   return String(value)
 }
 
+function applyStreamEvent(index: number, message: string, data: Chat.StreamEvent) {
+  const current = getChatByUuidAndIndex(+uuid, index)
+  const base = {
+    dateTime: new Date().toLocaleString(),
+    inversion: false,
+    error: false,
+    loading: true,
+    requestOptions: { prompt: message },
+  }
+
+  switch (data.type) {
+    case 'start':
+      updateChatSome(+uuid, index, { ...base, source: data.source })
+      break
+    case 'delta':
+      updateChatSome(+uuid, index, {
+        ...base,
+        text: `${current?.text ?? ''}${data.delta ?? ''}`,
+      })
+      break
+    case 'usage':
+      updateChatSome(+uuid, index, {
+        ...base,
+        source: data.source ?? current?.source,
+        savedTokens: data.savedTokens,
+        totalTokens: data.totalTokens,
+      })
+      break
+    case 'done':
+      updateChatSome(+uuid, index, { loading: false })
+      break
+  }
+}
+
+async function fetchStreamIntoChat(message: string, index: number, shouldScroll: boolean) {
+  let consumed = 0
+  let pending = ''
+  await fetchChatAPIProcess<Chat.StreamEvent>({
+    prompt: message,
+    signal: controller.signal,
+    onDownloadProgress: ({ event }) => {
+      const xhr = event.target
+      const responseText = xhr.responseText
+      pending += responseText.slice(consumed)
+      consumed = responseText.length
+
+      const lines = pending.split('\n')
+      pending = lines.pop() ?? ''
+      for (const line of lines) {
+        if (!line.trim())
+          continue
+        try {
+          applyStreamEvent(index, message, JSON.parse(line) as Chat.StreamEvent)
+          if (shouldScroll)
+            scrollToBottomIfAtBottom()
+        }
+        catch {
+          // 忽略无效流式帧；服务端每帧均以换行结束，下一帧可继续正常解析。
+        }
+      }
+    },
+  })
+}
+
 function handleSubmit() {
   onConversation()
 }
@@ -123,42 +187,7 @@ async function onConversation() {
 
   try {
     const fetchChatAPIOnce = async () => {
-      await fetchChatAPIProcess<Chat.ConversationResponse>({
-        prompt: message,
-        signal: controller.signal,
-        onDownloadProgress: ({ event }) => {
-          const xhr = event.target
-          const { responseText } = xhr
-          // Always process the final line
-          const lastIndex = responseText.lastIndexOf('\n', responseText.length - 2)
-          let chunk = responseText
-          if (lastIndex !== -1)
-            chunk = responseText.substring(lastIndex)
-          try {
-            const data = JSON.parse(chunk)
-            updateChat(
-              +uuid,
-              dataSources.value.length - 1,
-              {
-                dateTime: new Date().toLocaleString(),
-                text: data.text ?? '',
-                inversion: false,
-                error: false,
-                loading: true,
-                source: data.source,
-                savedTokens: data.savedTokens,
-                totalTokens: data.totalTokens,
-                requestOptions: { prompt: message },
-              },
-            )
-
-            scrollToBottomIfAtBottom()
-          }
-          catch (error) {
-          //
-          }
-        },
-      })
+      await fetchStreamIntoChat(message, dataSources.value.length - 1, true)
     }
 
     await fetchChatAPIOnce()
@@ -242,40 +271,7 @@ async function onRegenerate(index: number) {
 
   try {
     const fetchChatAPIOnce = async () => {
-      await fetchChatAPIProcess<Chat.ConversationResponse>({
-        prompt: message,
-        signal: controller.signal,
-        onDownloadProgress: ({ event }) => {
-          const xhr = event.target
-          const { responseText } = xhr
-          // Always process the final line
-          const lastIndex = responseText.lastIndexOf('\n', responseText.length - 2)
-          let chunk = responseText
-          if (lastIndex !== -1)
-            chunk = responseText.substring(lastIndex)
-          try {
-            const data = JSON.parse(chunk)
-            updateChat(
-              +uuid,
-              index,
-              {
-                dateTime: new Date().toLocaleString(),
-                text: data.text ?? '',
-                inversion: false,
-                error: false,
-                loading: true,
-                source: data.source,
-                savedTokens: data.savedTokens,
-                totalTokens: data.totalTokens,
-                requestOptions: { prompt: message },
-              },
-            )
-          }
-          catch (error) {
-            //
-          }
-        },
-      })
+      await fetchStreamIntoChat(message, index, false)
     }
     await fetchChatAPIOnce()
   }

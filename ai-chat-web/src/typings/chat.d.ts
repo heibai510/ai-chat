@@ -24,23 +24,18 @@ declare namespace Chat {
 		chat: { uuid: number; data: Chat[] }[]
 	}
 
-	interface ConversationResponse {
-		detail: {
-			choices: { finish_reason: string; index: number; logprobs: any; text: string }[]
-			created: number
-			id: string
-			model: string
-			object: string
-			usage: { completion_tokens: number; prompt_tokens: number; total_tokens: number }
-		}
+	type StreamEventType = 'start' | 'delta' | 'usage' | 'done'
+
+	interface StreamEvent {
+		type: StreamEventType
 		id: string
-		role: string
-		source: 'cache' | 'llm' | 'system'
-		text: string
-		usageFinal: boolean
-		promptTokens: number
-		completionTokens: number
-		totalTokens: number
-		savedTokens: number
+		source?: 'cache' | 'llm' | 'system'
+		role?: string
+		delta?: string
+		finishReason?: string
+		promptTokens?: number
+		completionTokens?: number
+		totalTokens?: number
+		savedTokens?: number
 	}
 }

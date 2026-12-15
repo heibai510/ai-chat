@@ -14,7 +14,8 @@ type Config struct {
 		AccessToken string `mapstructure:"access_token"`
 	} `mapstructure:"server"`
 	Log struct {
-		Level string `mapstructure:"level"`
+		Level             string `mapstructure:"level"`
+		SSEProfileEnabled bool   `mapstructure:"sse_profile_enabled"`
 	} `mapstructure:"log"`
 	Chat struct {
 		APIKey            string  `mapstructure:"api_key"`

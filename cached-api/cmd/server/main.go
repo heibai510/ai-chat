@@ -32,6 +32,15 @@ func main() {
 	}
 	logger := logrus.New()
 	logger.SetOutput(os.Stdout)
+	logger.SetFormatter(&logrus.TextFormatter{
+		DisableColors:   true,
+		FullTimestamp:   true,
+		TimestampFormat: "2006-01-02T15:04:05.000Z07:00",
+		FieldMap: logrus.FieldMap{
+			logrus.FieldKeyTime: "时间", logrus.FieldKeyLevel: "级别",
+			logrus.FieldKeyMsg: "消息", logrus.FieldKeyFunc: "函数", logrus.FieldKeyFile: "文件",
+		},
+	})
 	logger.SetReportCaller(true)
 	if level, parseErr := logrus.ParseLevel(conf.Log.Level); parseErr == nil {
 		logger.SetLevel(level)
@@ -68,7 +77,7 @@ func main() {
 	healthServer := health.NewServer()
 	grpc_health_v1.RegisterHealthServer(server, healthServer)
 	healthServer.SetServingStatus("", grpc_health_v1.HealthCheckResponse_SERVING)
-	logger.WithFields(logrus.Fields{"grpc_port": conf.Server.Port, "health_port": conf.Server.HealthPort, "backend": conf.SemanticSearch.Backend}).Info("cached-api启动完成")
+	logger.WithFields(logrus.Fields{"RPC端口": conf.Server.Port, "健康检查端口": conf.Server.HealthPort, "存储后端": conf.SemanticSearch.Backend}).Info("cached-api启动完成")
 	if err := server.Serve(listener); err != nil {
 		logger.Fatal(err)
 	}
