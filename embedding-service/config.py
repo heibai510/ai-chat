@@ -10,6 +10,8 @@ class StrictConfig(BaseModel):
 
 
 class Model(StrictConfig):
+    backend: Literal["torch", "onnx"] = "torch"
+    onnx_path: str = Field(default="/models/bge-small-zh-v1.5-onnx", min_length=1)
     path: str = Field(min_length=1)
     device: Literal["cpu"]
     cpu_threads: PositiveInt

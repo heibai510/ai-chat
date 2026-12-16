@@ -10,6 +10,7 @@ services:
     network_mode: host    #表示容器直接使用Linux虚拟机的网络命名空间，所以Embedding服务在容器中监听0.0.0.0:8000
     volumes:
       - ../models/bge-small-zh-v1.5:/models/bge-small-zh-v1.5:ro
+      - ../models/bge-small-zh-v1.5-onnx:/models/bge-small-zh-v1.5-onnx:ro
       - ../embedding-service/config.yaml:/app/config.yaml:ro
     healthcheck:
       test:

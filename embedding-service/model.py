@@ -1,3 +1,5 @@
+from time import perf_counter
+
 import torch
 from sentence_transformers import SentenceTransformer
 
@@ -9,6 +11,11 @@ class Encoder:
     def __init__(self, config):
         torch.set_num_threads(config.cpu_threads)
         self.model = SentenceTransformer(config.path, device=config.device)
+        if config.backend == "onnx":
+            from onnx_backbone import OnnxBackbone
+
+            transformer = self.model[0]
+            transformer.model = OnnxBackbone(config, transformer.model.config)
         self.model.eval()
         if self.model.max_seq_length != 512 or self.model.tokenizer.padding_side != "right":
             raise ValueError("需要右侧填充、最大长度 512 的 BGE 模型")
@@ -37,5 +44,10 @@ class Encoder:
                 torch.nn.functional.pad(x[key], (0, width - x[key].shape[1]), value=pad)
                 for x in items
             ])
+        model_start = perf_counter()
         embeddings = self.model(features)["sentence_embedding"]
-        return torch.nn.functional.normalize(embeddings, p=2, dim=1).tolist()
+        post_start = perf_counter()
+        output = torch.nn.functional.normalize(embeddings, p=2, dim=1).tolist()
+        self.last_model_ms = (post_start - model_start) * 1000
+        self.last_post_ms = (perf_counter() - post_start) * 1000
+        return output

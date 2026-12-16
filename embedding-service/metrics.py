@@ -7,6 +7,9 @@ class BucketStats:
     texts: int = 0
     wait_ms: float = 0
     inference_ms: float = 0
+    prepare_ms: float = 0
+    model_ms: float = 0
+    post_ms: float = 0
     tokens: int = 0
     slots: int = 0
     failed_batches: int = 0

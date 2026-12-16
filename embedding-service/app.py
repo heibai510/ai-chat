@@ -54,7 +54,7 @@ async def health():
     return dict(status="ok", model=MODEL_NAME, dimension=DIMENSION,
                 max_seq_length=app.state.encoder.model.max_seq_length,
                 device=config.model.device, cpu_threads=config.model.cpu_threads,
-                batching_enabled=scheduler is not None)
+                backend=config.model.backend, batching_enabled=scheduler is not None)
 
 
 @app.get("/batch-stats")

@@ -32,6 +32,6 @@ RUN sed '/^torch==/d' requirements.lock.txt > requirements.no-torch.txt \
 
 RUN python -c "import fastapi, sentence_transformers, torch, uvicorn; print('torch =', torch.__version__)"
 
-COPY app.py config.py config.yaml model.py scheduler.py metrics.py ./
+COPY app.py onnx_backbone.py export_onnx.py config.py config.yaml model.py scheduler.py metrics.py ./
 
 CMD ["python", "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", "8000"]

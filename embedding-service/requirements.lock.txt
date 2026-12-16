@@ -50,3 +50,12 @@ typer==0.29.1
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 uvicorn==0.54.0
+
+# ONNX FP32 export and CPU inference
+coloredlogs==15.0.1
+flatbuffers==26.12.11
+humanfriendly==10.1
+ml_dtypes==0.7.0
+onnx==1.23.2
+onnxruntime==1.23.2
+protobuf==7.37.0

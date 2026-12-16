@@ -58,9 +58,11 @@ class Scheduler:
         loop = asyncio.get_running_loop()
         pending = []
         for text in texts:
+            start = perf_counter()
             features = self.encoder.prepare(text)
             length = features["input_ids"].shape[1]
             index = next(i for i, b in enumerate(self.config.buckets) if length <= b.max_tokens)
+            self.stats[index].prepare_ms += (perf_counter() - start) * 1000
             pending.append((index, Job(features, length, perf_counter(), loop.create_future())))
         for i, job in pending:
             self.queues[i].append(job)
@@ -100,6 +102,8 @@ class Scheduler:
                 vectors = await loop.run_in_executor(
                     self.executor, self.encoder.forward, [j.features for j in jobs]
                 )
+                stats.model_ms += getattr(self.encoder, "last_model_ms", 0)
+                stats.post_ms += getattr(self.encoder, "last_post_ms", 0)
                 if len(vectors) != len(jobs) or any(len(v) != 512 for v in vectors):
                     raise ValueError("模型输出维度错误")
                 for job, vector in zip(jobs, vectors):
